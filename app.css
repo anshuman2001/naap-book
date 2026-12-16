@@ -162,6 +162,22 @@ textarea.input{height:auto;min-height:96px;padding:12px 14px;resize:vertical;lin
 .slipview .dlg-box{max-height:100%;display:flex;flex-direction:column;padding:14px}
 .slipimg{overflow:auto;border-radius:12px;border:1px solid var(--line);min-height:0;flex:1}
 .slipimg img{width:100%;display:block}
+.badge{display:inline-block;font-size:12px;font-weight:700;padding:3px 8px;border-radius:7px;margin:4px 6px 0 0;background:#eef1f7;color:var(--navy2)}
+.badge.ok{background:#e3f4eb;color:var(--green)}
+.badge.due{background:#fbe6e4;color:var(--red)}
+.badge.part{background:#fff1d9;color:#8a5a10}
+.badge.wait{background:#eef1f7;color:var(--navy2)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 12px 0}
+.tile{background:var(--card);border-radius:16px;padding:14px;box-shadow:var(--shadow)}
+.tile b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.tile span{font-size:13px;color:var(--muted);font-weight:600}
+.tile em{font-style:normal;color:var(--red)}
+.mtable td.red{color:var(--red)} .mtable td.green{color:var(--green)}
+.mtable td.pay{font-size:17px;font-weight:650;color:var(--green)}
+.mtable tr.bal td{border-top:2px solid var(--ink)}
+.mini{border:0;background:#f1ede5;color:var(--muted);width:26px;height:26px;border-radius:50%;margin-left:8px;display:inline-grid;place-items:center;vertical-align:middle;cursor:pointer;padding:0}
+.linkbtn{border:0;background:none;color:var(--muted);text-decoration:underline;font-size:13.5px;margin-top:12px;cursor:pointer;padding:0}
+.btn.full{display:flex;width:100%;margin:0 0 10px}
 .btn.red{background:var(--red);color:#fff}
 .dlg{position:fixed;inset:0;z-index:100;background:rgba(14,20,34,.5);display:flex;align-items:flex-end;justify-content:center;padding:16px 16px calc(16px + var(--safe-b))}
 .dlg-box{background:#fff;border-radius:20px;padding:20px;width:100%;max-width:440px;box-shadow:0 20px 50px rgba(0,0,0,.3)}

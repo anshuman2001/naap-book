@@ -12,7 +12,9 @@ Works on Android and iPhone, works offline, and keeps **all data on the phone** 
   and the change from the previous naap (e.g. Chest 41 **+½**).
 - "Pichla naap bharo" and "Isse copy karke naya naap": quick repeat orders.
 - Cloth photo (up to 3 per naap) so the fabric can be recognised. Photos are **deleted automatically after 30 days** (naap and history stay forever).
-- Order / bill no., delivery date and amount on each naap.
+- Order / bill no., delivery date (kab lene aayein), total amount and advance on each naap.
+- **Payment lo** (full or partial, each with date) and **Pickup ho gaya** (can take the balance at pickup). Status: Paid / Partially paid / Baaki ₹X.
+- **Orders** screen (from the tiles on Home): Dene baaki (late ones marked), Paise baaki, Ho gaye.
 - **Slip as an image** (shop name, customer, naap, order details, cloth photo) → Share to WhatsApp, or Save. A plain text WhatsApp slip is also there.
 - Backup file (share to WhatsApp/Drive) and Restore (merge; nothing is deleted).
 - Inch (shown as ¼ ½ ¾) or cm.

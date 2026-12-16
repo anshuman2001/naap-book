@@ -70,7 +70,77 @@ function ask(msg, okText = 'Haan', danger = true) {
     document.body.appendChild(d);
   });
 }
-const sortMeas =(a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt;
+// ---------- Order & payment (whole rupees) ----------
+// order = {no, delivery:'YYYY-MM-DD', total:int|null, payments:[{id, amount, date, at, kind:'advance'|'payment'}], pickedUp:'YYYY-MM-DD'|null}
+const rs = n => '₹' + Math.round(+n || 0).toLocaleString('en-IN');
+function normOrder(o) {
+  if (!o) return null;
+  const total = o.total != null ? o.total : (o.amount != null ? o.amount : null);   // v2 had `amount`
+  return {no: o.no || '', delivery: o.delivery || '', total, payments: Array.isArray(o.payments) ? o.payments : [], pickedUp: o.pickedUp || null};
+}
+const sumPay = (o, kind) => o.payments.filter(p => !kind || p.kind === kind).reduce((s, p) => s + (+p.amount || 0), 0);
+function payInfo(o) {
+  const paid = sumPay(o), advance = sumPay(o, 'advance');
+  const due = o.total != null ? Math.max(0, o.total - paid) : 0;
+  let label = '', cls = '';
+  if (o.total != null) {
+    if (due === 0) { label = 'Paid'; cls = 'ok'; }
+    else { label = 'Baaki ' + rs(due); cls = paid > 0 ? 'part' : 'due'; }
+  }
+  return {paid, advance, due, label, cls, state: o.total == null ? '' : due === 0 ? 'Paid' : paid > 0 ? 'Partially paid' : 'Unpaid'};
+}
+function orderBadges(m) {
+  const o = normOrder(m.order); if (!o) return '';
+  const p = payInfo(o);
+  const late = !o.pickedUp && o.delivery && o.delivery < today();
+  const st = o.pickedUp ? `<span class="badge ok">Pickup ✓</span>`
+    : `<span class="badge ${late ? 'due' : 'wait'}">${late ? 'Late · ' : ''}${o.delivery ? 'Delivery ' + esc(fmtDate(o.delivery)) : 'Pending'}</span>`;
+  return st + (p.label ? `<span class="badge ${p.cls}">${esc(p.label)}</span>` : '');
+}
+// Dialog: take a payment. Resolves to amount (int) or null.
+function payDialog(due, title = 'Payment lo') {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'dlg';
+    d.innerHTML = `<div class="dlg-box fade"><p>${esc(title)}</p>
+      ${due > 0 ? `<div class="small muted" style="margin:-8px 0 12px">Baaki: <b>${rs(due)}</b></div>` : ''}
+      <input class="input" id="payamt" inputmode="numeric" placeholder="Amount ₹" value="${due > 0 ? due : ''}" style="font-size:24px;font-weight:700">
+      ${due > 0 ? `<div class="chips wrap" style="margin:10px 0 0"><button class="chip sm" data-amt="${due}">Poora ${rs(due)}</button>
+        ${due >= 200 ? `<button class="chip sm" data-amt="${Math.round(due / 2)}">Aadha ${rs(Math.round(due / 2))}</button>` : ''}</div>` : ''}
+      <div class="err" id="payerr"></div>
+      <div class="btn-row" style="margin:16px 0 0"><button class="btn ghost" data-a="0">Cancel</button><button class="btn primary" data-a="1">Save</button></div></div>`;
+    const inp = d.querySelector('#payamt');
+    d.addEventListener('click', e => {
+      const ch = e.target.closest('[data-amt]'); if (ch) { inp.value = ch.dataset.amt; return; }
+      const b = e.target.closest('[data-a]');
+      if (e.target === d || (b && b.dataset.a === '0')) { d.remove(); return res(null); }
+      if (b) {
+        const v = Math.round(+String(inp.value).replace(/[^\d.]/g, ''));
+        if (!v || v <= 0) { d.querySelector('#payerr').textContent = 'Sahi amount likhiye'; return; }
+        d.remove(); res(v);
+      }
+    });
+    document.body.appendChild(d); setTimeout(() => { inp.focus(); inp.select(); }, 50);
+  });
+}
+// Dialog: pickup. Resolves 'paid' | 'only' | null
+function pickupDialog(due) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'dlg';
+    d.innerHTML = `<div class="dlg-box fade"><p>Customer kapde le gaya?</p>
+      ${due > 0 ? `<div class="small" style="margin:-8px 0 14px">Abhi <b style="color:var(--red)">${rs(due)}</b> baaki hai.</div>
+        <button class="btn wa full" data-a="paid">Haan, ${rs(due)} bhi mil gaye</button>
+        <button class="btn ghost full" data-a="only">Sirf pickup (paise baad me)</button>`
+      : `<button class="btn wa full" data-a="only">Haan, pickup ho gaya</button>`}
+      <button class="btn ghost full" data-a="0">Cancel</button></div>`;
+    d.addEventListener('click', e => {
+      const b = e.target.closest('[data-a]');
+      if (e.target === d || (b && b.dataset.a === '0')) { d.remove(); return res(null); }
+      if (b) { d.remove(); res(b.dataset.a); }
+    });
+    document.body.appendChild(d);
+  });
+}
+const sortMeas = (a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt;
 
 const ICON = {
   search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
@@ -201,6 +271,7 @@ function route() {
   if (p[0] === 'm' && p[2] === 'edit') return MeasureForm(null, p[1], q, done);
   if (p[0] === 'm') return MeasureView(p[1], done);
   if (p[0] === 'settings') return Settings();
+  if (p[0] === 'orders') return Orders(q, done);
   go('/', true);
 }
 const header = (title, sub, backTo, right = '') => `
@@ -222,12 +293,51 @@ function Home() {
     <input id="q" type="search" enterkeyhint="search" placeholder="Naam ya mobile number…" autocomplete="off" value="${esc(state.q)}">
     <button class="clear" id="clr" aria-label="Clear" ${state.q ? '' : 'hidden'}>${ICON.x}</button></div></div>
   ${backupNudge()}
+  <div id="otiles"></div>
   <div id="results" class="fade"></div>
   <a class="fab" href="#/new">${ICON.plus}<span>New customer</span></a>`;
   const inp = $('#q'), clr = $('#clr');
   inp.addEventListener('input', () => { state.q = inp.value; clr.hidden = !state.q; renderResults(); });
   clr.addEventListener('click', () => { state.q = ''; inp.value = ''; clr.hidden = true; renderResults(); inp.focus(); });
   renderResults();
+  orderStats().then(s => {
+    const box = $('#otiles'); if (!box || !s.any) return;
+    box.innerHTML = `<div class="tiles">
+      <a class="tile" href="#/orders?f=pending"><b>${s.pending}</b><span>Dene baaki${s.late ? ` · <em>${s.late} late</em>` : ''}</span></a>
+      <a class="tile" href="#/orders?f=due"><b>${rs(s.dueAmt)}</b><span>Paise baaki (${s.dueCount})</span></a></div>`;
+  }).catch(() => {});
+}
+async function allOrders() {
+  return (await dbAll('measurements')).filter(m => m.order).map(m => ({m, o: normOrder(m.order), c: byId(m.customerId)})).filter(x => x.c);
+}
+async function orderStats() {
+  const list = await allOrders();
+  const s = {any: list.length > 0, pending: 0, late: 0, dueAmt: 0, dueCount: 0};
+  for (const {o} of list) {
+    if (!o.pickedUp) { s.pending++; if (o.delivery && o.delivery < today()) s.late++; }
+    const d = payInfo(o).due; if (d) { s.dueAmt += d; s.dueCount++; }
+  }
+  return s;
+}
+async function Orders(q, done) {
+  const f = q.get('f') || 'pending';
+  const list = await allOrders();
+  if (!done()) return;
+  let rows = list;
+  if (f === 'pending') rows = list.filter(x => !x.o.pickedUp).sort((a, b) => (a.o.delivery || '9999').localeCompare(b.o.delivery || '9999'));
+  if (f === 'due') rows = list.filter(x => payInfo(x.o).due > 0).sort((a, b) => payInfo(b.o).due - payInfo(a.o).due);
+  if (f === 'done') rows = list.filter(x => x.o.pickedUp && !payInfo(x.o).due).sort((a, b) => b.o.pickedUp.localeCompare(a.o.pickedUp));
+  const totalDue = list.reduce((s, x) => s + payInfo(x.o).due, 0);
+  const tab = (k, t) => `<button class="chip${f === k ? ' on' : ''}" data-f="${k}">${t}</button>`;
+  app.innerHTML = header('Orders', `${list.filter(x => !x.o.pickedUp).length} dene baaki · ${rs(totalDue)} paise baaki`, '/') + `
+  <div class="chips" style="margin-top:14px" id="otabs">${tab('pending', 'Dene baaki')}${tab('due', 'Paise baaki')}${tab('done', 'Ho gaye')}</div>
+  <div class="fade">${rows.length ? `<div class="list" style="margin-top:6px">${rows.map(({m, o, c}) => {
+    const g = G[m.garment] || G.other;
+    return `<a class="row" href="#/m/${m.id}">${avatar(c)}
+      <div class="main"><div class="title">${esc(c.name)} <span class="muted small">· ${esc(g.n)}${o.no ? ' #' + esc(o.no) : ''}</span></div>
+        <div class="meta badges">${orderBadges(m)}</div></div>${ICON.chev}</a>`;
+  }).join('')}</div>` : `<div class="empty"><div class="big">✅</div><h3>${f === 'due' ? 'Kisi ke paise baaki nahi' : f === 'done' ? 'Abhi koi complete order nahi' : 'Koi order pending nahi'}</h3></div>`}</div>`;
+  $('#otabs').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) go('/orders?f=' + b.dataset.f, true); });
 }
 function hl(text, q) {
   if (!q) return esc(text);
@@ -342,7 +452,8 @@ async function CustomerView(id, done) {
     const summary = Object.entries(m.values || {}).slice(0, 4).map(([k, v]) => `${fieldLabel(k).split(' ')[0]} ${fmtVal(v, m.unit)}`).join(' · ');
     return `<a class="row" href="#/m/${m.id}"><div class="dot">${esc(g.n.slice(0, 2).toUpperCase())}</div>
       <div class="main"><div class="title">${esc(g.n)} <span class="muted small">· ${esc(fmtDate(m.date))}</span></div>
-      <div class="meta">${esc(summary || (m.notes || '').slice(0, 60) || '—')}</div></div>${ICON.chev}</a>`;
+      <div class="meta">${esc(summary || (m.notes || '').slice(0, 60) || '—')}</div>
+      ${m.order ? `<div class="meta badges">${orderBadges(m)}</div>` : ''}</div>${ICON.chev}</a>`;
   }).join('');
   app.innerHTML = header(c.name, fmtMobile(c.mobile), '/', `<a class="icon-btn" href="#/c/${c.id}/edit" aria-label="Edit">${ICON.edit}</a>`) + `
   <div class="fade">
@@ -384,11 +495,17 @@ async function MeasureForm(cid, mid, q, done) {
     extras: ((m || from || {}).extras || []).map(x => ({...x})),
     notes: m ? (m.notes || '') : '',
     date: m ? m.date : today(),
-    order: m && m.order ? {...m.order, amount: m.order.amount != null ? String(m.order.amount) : ''} : {no:'', delivery:'', amount:''},
+    order: (() => {
+      const o = m ? normOrder(m.order) : null;
+      if (!o) return {no:'', delivery:'', total:'', advance:''};
+      const adv = sumPay(o, 'advance');
+      return {no:o.no, delivery:o.delivery, total:o.total != null ? String(o.total) : '', advance:adv ? String(adv) : ''};
+    })(),
     photos: m ? await photosFor(m.id) : [],   // {id, blob, createdAt, isNew?}
     removed: [],
   };
   if (!done()) return;
+  const mOrder = m ? normOrder(m.order) : null;
   const lastOf = g => ms.find(x => x.garment === g && (!m || x.id !== m.id));
   const strVals = {}; for (const k in draft.values) strVals[k] = String(draft.values[k]);
   draft.values = strVals;
@@ -408,7 +525,8 @@ async function MeasureForm(cid, mid, q, done) {
     const dt = $('#date'); if (dt) draft.date = dt.value;
     const on = $('#ono'); if (on) draft.order.no = on.value;
     const od = $('#odel'); if (od) draft.order.delivery = od.value;
-    const oa = $('#oamt'); if (oa) draft.order.amount = oa.value;
+    const oa = $('#oamt'); if (oa) draft.order.total = oa.value;
+    const ov = $('#oadv'); if (ov) draft.order.advance = ov.value;
   };
   const renderBody = () => {
     const g = G[draft.garment] || G.other;
@@ -448,9 +566,11 @@ async function MeasureForm(cid, mid, q, done) {
       <div class="lbl">Order / Bill</div>
       <div class="mgrid two">
         <div class="field" style="margin:0"><label for="ono">Order / Bill no.</label><input class="input" id="ono" autocomplete="off" value="${esc(draft.order.no)}" placeholder="e.g. 245"></div>
-        <div class="field" style="margin:0"><label for="oamt">Amount ₹ (optional)</label><input class="input" id="oamt" inputmode="numeric" value="${esc(draft.order.amount)}" placeholder="0"></div>
+        <div class="field" style="margin:0"><label for="odel">Delivery (kab lene aayein)</label><input class="input" id="odel" type="date" value="${esc(draft.order.delivery)}"></div>
+        <div class="field" style="margin:0"><label for="oamt">Total amount ₹</label><input class="input" id="oamt" inputmode="numeric" value="${esc(draft.order.total)}" placeholder="0"></div>
+        <div class="field" style="margin:0"><label for="oadv">Advance mila ₹</label><input class="input" id="oadv" inputmode="numeric" value="${esc(draft.order.advance)}" placeholder="0"></div>
       </div>
-      <div class="field" style="margin:12px 0 0"><label for="odel">Delivery date</label><input class="input" id="odel" type="date" value="${esc(draft.order.delivery)}" min="${today()}"></div>
+      <div class="small muted" id="obal" style="margin-top:10px"></div>
     </div>
     <div class="card">
       <div class="field"><label for="notes">Notes / Style</label>
@@ -462,6 +582,14 @@ async function MeasureForm(cid, mid, q, done) {
     inputs.forEach((inp, i) => inp.addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); (inputs[i + 1] || $('#notes')).focus(); }
     }));
+    const toInt = s => { s = String(s || '').replace(/[^\d.]/g, ''); return s ? Math.round(+s) : 0; };
+    const showBal = () => {
+      const t = toInt($('#oamt').value), a = toInt($('#oadv').value);
+      const other = mOrder ? sumPay(mOrder, 'payment') : 0;
+      $('#obal').innerHTML = t ? (a + other > t ? '<span style="color:var(--red)">Advance total se zyada hai</span>'
+        : `Baaki: <b>${rs(t - a - other)}</b>${other ? ` (baad me mile ${rs(other)} bhi ghata diye)` : ''}`) : '';
+    };
+    $('#oamt').addEventListener('input', showBal); $('#oadv').addEventListener('input', showBal); showBal();
     const cl = $('#copylast');
     if (cl) cl.addEventListener('click', () => {
       syncInputs();
@@ -513,9 +641,15 @@ async function MeasureForm(cid, mid, q, done) {
     const extras = draft.extras.map(x => ({label:x.label.trim(), value:x.value.trim()})).filter(x => x.label || x.value);
     const notes = draft.notes.trim();
     if (!Object.keys(values).length && !extras.length && !notes && !draft.photos.length) { toast('Kam se kam ek naap likhiye'); return; }
-    const amt = String(draft.order.amount || '').replace(/[^\d.]/g, '');
-    const order = {no: draft.order.no.trim(), delivery: draft.order.delivery || '', amount: amt ? Math.round(+amt) : null};
-    const hasOrder = order.no || order.delivery || order.amount != null;
+    const totS = String(draft.order.total || '').replace(/[^\d.]/g, '');
+    const advS = String(draft.order.advance || '').replace(/[^\d.]/g, '');
+    const total = totS ? Math.round(+totS) : null, adv = advS ? Math.round(+advS) : 0;
+    const later = mOrder ? mOrder.payments.filter(p => p.kind !== 'advance') : [];
+    if (total != null && adv + later.reduce((s, p) => s + p.amount, 0) > total) { toast('Advance total amount se zyada hai'); $('#oadv').focus(); return; }
+    const oldAdv = mOrder ? mOrder.payments.find(p => p.kind === 'advance') : null;
+    const payments = (adv ? [{id: oldAdv ? oldAdv.id : uid(), amount: adv, date: oldAdv ? oldAdv.date : (draft.date || today()), at: oldAdv ? oldAdv.at : Date.now(), kind:'advance'}] : []).concat(later);
+    const order = {no: draft.order.no.trim(), delivery: draft.order.delivery || '', total, payments, pickedUp: mOrder ? mOrder.pickedUp : null};
+    const hasOrder = order.no || order.delivery || total != null || payments.length || order.pickedUp;
     const now = Date.now();
     const rec = {
       id: m ? m.id : uid(), customerId: c.id, garment: draft.garment, unit,
@@ -545,14 +679,51 @@ function slipText(c, m) {
   const opts = Object.entries(m.options || {});
   if (opts.length) lines.push('', opts.map(([k, v]) => `${k}: ${v}`).join(' | '));
   if (m.notes) lines.push('', 'Note: ' + m.notes);
-  if (m.order) {
+  const o = normOrder(m.order);
+  if (o) {
+    const p = payInfo(o);
     lines.push('');
-    if (m.order.no) lines.push('Order no: *' + m.order.no + '*');
-    if (m.order.delivery) lines.push('Delivery: *' + fmtDate(m.order.delivery) + '*');
-    if (m.order.amount != null) lines.push('Amount: *₹' + m.order.amount.toLocaleString('en-IN') + '*');
+    if (o.no) lines.push('Order no: *' + o.no + '*');
+    if (o.delivery && !o.pickedUp) lines.push('Delivery (lene aayein): *' + fmtDate(o.delivery) + '*');
+    if (o.pickedUp) lines.push('Pickup ho gaya: ' + fmtDate(o.pickedUp));
+    if (o.total != null) {
+      lines.push('Total: *' + rs(o.total) + '*');
+      if (p.advance) lines.push('Advance: ' + rs(p.advance));
+      if (p.paid > p.advance) lines.push('Baad me mila: ' + rs(p.paid - p.advance));
+      lines.push(p.due ? 'Baaki: *' + rs(p.due) + '*' : '*Poora payment mil gaya ✓*');
+    } else if (p.paid) lines.push('Paid: ' + rs(p.paid));
   }
   if (settings.shopMobile) lines.push('', 'Contact: ' + fmtMobile(settings.shopMobile));
   return lines.join('\n');
+}
+function orderCard(m) {
+  const o = normOrder(m.order);
+  if (!o) return `<div class="card"><div class="lbl">Order / Payment</div>
+    <p class="small muted" style="margin:0 0 12px">Is naap par abhi order ya paise nahi likhe.</p>
+    <div class="btn-row" style="margin:0"><a class="btn ghost" href="#/m/${m.id}/edit">${ICON.edit} Order jodo</a>
+      <button class="btn ghost" id="paybtn">₹ Payment lo</button></div></div>`;
+  const p = payInfo(o);
+  const late = !o.pickedUp && o.delivery && o.delivery < today();
+  return `<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+      <div class="lbl" style="margin:0">Order / Payment</div>
+      <div>${o.pickedUp ? `<span class="badge ok">Pickup ✓ ${esc(fmtDate(o.pickedUp))}</span>` : `<span class="badge ${late ? 'due' : 'wait'}">${late ? 'Late' : 'Pending'}</span>`}</div></div>
+    <table class="mtable">
+      ${o.no ? `<tr><td>Order no.</td><td class="v">${esc(o.no)}</td></tr>` : ''}
+      ${o.delivery ? `<tr><td>Delivery (lene aayein)</td><td class="v">${esc(fmtDate(o.delivery))}</td></tr>` : ''}
+      ${o.total != null ? `<tr><td>Total</td><td class="v">${rs(o.total)}</td></tr>` : ''}
+      ${o.payments.map(x => `<tr><td>${x.kind === 'advance' ? 'Advance' : 'Payment'} <span class="h">${esc(fmtDate(x.date))}</span></td>
+        <td class="v pay">− ${rs(x.amount)}<button class="mini" data-rmpay="${esc(x.id)}" aria-label="Payment hatao">${ICON.x}</button></td></tr>`).join('')}
+      ${o.total != null ? `<tr class="bal"><td><b>${p.due ? 'Baaki' : 'Status'}</b></td><td class="v ${p.due ? 'red' : 'green'}">${p.due ? rs(p.due) : 'Paid ✓'}</td></tr>`
+        : p.paid ? `<tr class="bal"><td><b>Kul mila</b></td><td class="v green">${rs(p.paid)}</td></tr>` : ''}
+    </table>
+    ${p.state === 'Partially paid' ? `<div class="small" style="margin-top:6px;color:#8a5a10;font-weight:650">Partially paid · ${rs(p.paid)} mil gaye</div>` : ''}
+    <div class="btn-row" style="margin:14px 0 0">
+      ${o.total == null || p.due ? `<button class="btn ghost" id="paybtn">₹ Payment lo</button>` : ''}
+      ${o.pickedUp ? '' : `<button class="btn wa" id="pickbtn">✓ Pickup ho gaya</button>`}
+    </div>
+    ${o.pickedUp ? `<button class="linkbtn" id="unpick">Pickup galti se laga? Hatao</button>` : ''}
+  </div>`;
 }
 async function MeasureView(id, done) {
   const m = await dbGet('measurements', id);
@@ -586,10 +757,7 @@ async function MeasureView(id, done) {
     </div>
     ${opts.length ? `<div class="card">${opts.map(([k, v]) => `<span class="tag">${esc(k)}: ${esc(v)}</span>`).join('')}</div>` : ''}
     ${m.notes ? `<div class="card"><div class="lbl">Notes</div><div class="notes">${esc(m.notes)}</div></div>` : ''}
-    ${m.order ? `<div class="card"><div class="lbl">Order / Bill</div><table class="mtable">
-      ${m.order.no ? `<tr><td>Order no.</td><td class="v">${esc(m.order.no)}</td></tr>` : ''}
-      ${m.order.delivery ? `<tr><td>Delivery</td><td class="v">${esc(fmtDate(m.order.delivery))}</td></tr>` : ''}
-      ${m.order.amount != null ? `<tr><td>Amount</td><td class="v">₹${esc(m.order.amount.toLocaleString('en-IN'))}</td></tr>` : ''}</table></div>` : ''}
+    ${orderCard(m)}
     ${photos.length ? `<div class="card"><div class="lbl">Kapde ki photo</div><div class="thumbs">${photos.map(p => `
       <div class="thumb"><img src="${photoURL(p)}" alt="Kapde ki photo" data-view><span class="days">${photoDaysLeft(p)} din</span></div>`).join('')}</div>
       <p class="small muted" style="margin:8px 0 0">Photo ${PHOTO_DAYS} din baad apne aap hat jaati hai.</p></div>` : ''}
@@ -608,6 +776,40 @@ async function MeasureView(id, done) {
     else { try { await navigator.clipboard.writeText(text); toast('Copied ✓'); } catch (e) { toast('Share nahi ho paya'); } }
   });
   document.querySelectorAll('[data-view]').forEach(im => im.addEventListener('click', () => showPhoto(im.src)));
+  // Order actions: payment, pickup, undo, remove a payment
+  const saveOrder = async (o, msg) => {
+    m.order = o; m.updatedAt = Date.now();
+    await dbPut('measurements', m); await touchCustomer(c.id);
+    toast(msg); route();
+  };
+  const ord = () => normOrder(m.order) || {no:'', delivery:'', total:null, payments:[], pickedUp:null};
+  const pb = $('#paybtn');
+  if (pb) pb.addEventListener('click', async () => {
+    const o = ord(); const v = await payDialog(payInfo(o).due);
+    if (v == null) return;
+    o.payments.push({id: uid(), amount: v, date: today(), at: Date.now(), kind: 'payment'});
+    const p = payInfo(o);
+    saveOrder(o, o.total == null ? `${rs(v)} mila ✓` : p.due ? `${rs(v)} mila · Partially paid · Baaki ${rs(p.due)}` : `${rs(v)} mila · Poora paid ✓`);
+  });
+  const pk = $('#pickbtn');
+  if (pk) pk.addEventListener('click', async () => {
+    const o = ord(); const due = payInfo(o).due;
+    const r = await pickupDialog(due);
+    if (!r) return;
+    if (r === 'paid' && due) o.payments.push({id: uid(), amount: due, date: today(), at: Date.now(), kind: 'payment'});
+    o.pickedUp = today();
+    saveOrder(o, r === 'paid' || !due ? 'Pickup ✓ · Poora paid ✓' : `Pickup ✓ · Baaki ${rs(due)}`);
+  });
+  const un = $('#unpick');
+  if (un) un.addEventListener('click', async () => {
+    if (!await ask('Pickup wapas "Pending" kar dein?', 'Haan', false)) return;
+    const o = ord(); o.pickedUp = null; saveOrder(o, 'Pickup hata diya');
+  });
+  document.querySelectorAll('[data-rmpay]').forEach(b => b.addEventListener('click', async () => {
+    const o = ord(); const p = o.payments.find(x => x.id === b.dataset.rmpay); if (!p) return;
+    if (!await ask(`${rs(p.amount)} (${fmtDate(p.date)}) wali payment hata dein?`, 'Hatao')) return;
+    o.payments = o.payments.filter(x => x.id !== p.id); saveOrder(o, 'Payment hata di');
+  }));
   $('#slipimg').addEventListener('click', async () => {
     const b = $('#slipimg'); b.disabled = true;
     try { showSlip(await makeSlipImage(c, m, photos), c); }
@@ -659,21 +861,33 @@ async function makeSlipImage(c, m, photos) {
   x.fillStyle = '#6c6977'; x.font = `500 34px ${F}`; x.fillText(fmtMobile(c.mobile), PAD, y + 50);
   y += 100;
   // Order boxes
-  if (m.order) {
-    const items = [];
-    if (m.order.no) items.push(['Order no.', m.order.no]);
-    if (m.order.delivery) items.push(['Delivery', fmtDate(m.order.delivery)]);
-    if (m.order.amount != null) items.push(['Amount', '₹' + m.order.amount.toLocaleString('en-IN')]);
-    if (items.length) {
-      const bw = (W - 2 * PAD - (items.length - 1) * 20) / items.length;
-      items.forEach(([k, v], i) => {
-        const bx = PAD + i * (bw + 20);
-        x.fillStyle = '#f6ecd9'; rrect(x, bx, y, bw, 124, 22); x.fill();
-        x.fillStyle = '#8a6524'; x.font = `600 26px ${F}`; x.fillText(k, bx + 26, y + 46);
-        x.fillStyle = '#18181f'; x.font = `800 40px ${F}`; x.fillText(fitText(x, v, bw - 52), bx + 26, y + 98);
-      });
-      y += 160;
-    }
+  const o = normOrder(m.order);
+  const boxRow = items => {
+    if (!items.length) return;
+    const bw = (W - 2 * PAD - (items.length - 1) * 20) / items.length;
+    items.forEach(([k, v, bg, fg], i) => {
+      const bx = PAD + i * (bw + 20);
+      x.fillStyle = bg || '#f6ecd9'; rrect(x, bx, y, bw, 124, 22); x.fill();
+      x.fillStyle = fg || '#8a6524'; x.font = `600 26px ${F}`; x.fillText(k, bx + 26, y + 46);
+      x.fillStyle = fg || '#18181f'; x.font = `800 40px ${F}`; x.fillText(fitText(x, v, bw - 52), bx + 26, y + 98);
+    });
+    y += 144;
+  };
+  if (o) {
+    const p = payInfo(o);
+    const r1 = [];
+    if (o.no) r1.push(['Order no.', o.no]);
+    if (o.pickedUp) r1.push(['Pickup ho gaya', fmtDate(o.pickedUp), '#e3f4eb', '#1f8a5b']);
+    else if (o.delivery) r1.push(['Delivery (lene aayein)', fmtDate(o.delivery)]);
+    boxRow(r1);
+    const r2 = [];
+    if (o.total != null) {
+      r2.push(['Total', rs(o.total)]);
+      if (p.paid) r2.push([p.paid === p.advance ? 'Advance' : 'Paid', rs(p.paid)]);
+      r2.push(p.due ? ['Baaki', rs(p.due), '#fbe6e4', '#c2413b'] : ['Payment', 'PAID ✓', '#e3f4eb', '#1f8a5b']);
+    } else if (p.paid) r2.push(['Paid', rs(p.paid), '#e3f4eb', '#1f8a5b']);
+    boxRow(r2);
+    if (r1.length || r2.length) y += 16;
   }
   // Measurement rows
   const rows = Object.entries(m.values || {}).map(([k, v]) => [fieldLabel(k), fmtVal(v, m.unit) + u])

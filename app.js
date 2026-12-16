@@ -34,6 +34,7 @@ const BASE_GARMENTS = [
   {k:'gown',   n:'Gown / Frock', f:['length','bust','waist','hip','shoulder','sleeve','armhole','frontneck','backneck','ghera'], o:{Sleeve:['Sleeveless','Short','Elbow','3/4','Full']}},
   {k:'other',  n:'Other',   f:['length','chest','waist','hip','shoulder','sleeve'], o:{}},
 ];
+for (const g of BASE_GARMENTS) g.s = ['blouse','suit','salwar','lehenga','gown'].includes(g.k) ? 'f' : g.k === 'other' ? 'b' : 'm';
 // Live list = built-in garments (with any field changes) + the tailor's own garments, "Other" last.
 // settings.customF {key:[label,'']}, settings.customG [{k,n,f}], settings.gFields {garmentKey:[fields]}
 const GARMENTS = [];
@@ -46,11 +47,17 @@ function applyCustom() {
   const gf = s.gFields || {};
   const fix = g => ({...g, f: (gf[g.k] || g.f).filter(k => FIELDS[k])});
   const base = BASE_GARMENTS.map(fix);
-  const custom = (s.customG || []).map(g => fix({k: g.k, n: g.n, f: g.f || [], o: {}, custom: true, hidden: !!g.hidden}));
+  const custom = (s.customG || []).map(g => fix({k: g.k, n: g.n, f: g.f || [], o: {}, s: g.s || 'b', custom: true, hidden: !!g.hidden}));
   GARMENTS.length = 0;
   GARMENTS.push(...base.filter(g => g.k !== 'other'), ...custom.filter(g => !g.hidden), base.find(g => g.k === 'other'));
   G = Object.fromEntries([...GARMENTS, ...custom].map(g => [g.k, g]));   // hidden ones still name their old naap
 }
+// Customer Male/Female → sirf unke kapde (s: 'm' male, 'f' female, 'b' dono). Gender nahi chuna to sab.
+const GENDER = {m: 'Male', f: 'Female'};
+const garmentsFor = (c, keep) => {
+  const gd = c && c.gender;
+  return GARMENTS.filter(g => !gd || (g.s || 'b') === 'b' || g.s === gd || g.k === keep);
+};
 
 // ---------- Helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -374,6 +381,10 @@ function route() {
   if (p[0] === 'karigar' && p[1]) return KarigarView(p[1], done);
   if (p[0] === 'karigar') return Karigars(done);
   if (p[0] === 'report') return Report(q, done);
+  if (p[0] === 'job' && p[1]) return JobView(decodeURIComponent(p[1]));
+  if (p[0] === 'job') return JobImport(q);
+  if (p[0] === 'jobs') return JobsList();
+  if (p[0] === 'upd') return UpdateView(q, done);
   go('/', true);
 }
 const header = (title, sub, backTo, right = '') => `
@@ -396,6 +407,9 @@ function Home(done) {
     <input id="q" type="search" enterkeyhint="search" placeholder="Naam ya mobile number…" autocomplete="off" value="${esc(state.q)}">
     <button class="clear" id="clr" aria-label="Clear" ${state.q ? '' : 'hidden'}>${ICON.x}</button></div></div>
   ${backupNudge()}
+  ${jobs.length ? `<div class="sec">Mera kaam (karigar) <span>${jobs.filter(j => j.status !== 'done').length} baaki</span></div>
+    <div class="list">${sortJobs(jobs).slice(0, 4).map(jobRow).join('')}</div>
+    ${jobs.length > 4 ? `<a class="btn ghost block" href="#/jobs" style="margin-top:8px">Sab kaam dekho</a>` : ''}` : ''}
   <div id="otiles"></div>
   <div id="results" class="fade"></div>
   <a class="fab" href="#/new">${ICON.plus}<span>New customer</span></a>`;
@@ -441,6 +455,7 @@ function renderResults() {
   const box = $('#results'); if (!box) return;
   const q = state.q.trim();
   if (!customers.length) {
+    if (jobs.length) { box.innerHTML = ''; return; }
     box.innerHTML = `<div class="empty"><div class="big">✂️</div><h3>Naap Book me swagat hai</h3>
       <p>Customer aaye to neeche <b>New customer</b> dabaiye, phir <b>Naya order</b> me unke kapde jodiye.</p></div>`;
     return;
@@ -496,11 +511,20 @@ function CustomerForm(id, q) {
     <div class="field"><label for="m">Mobile number</label>
       <input class="input" id="m" type="tel" inputmode="numeric" maxlength="14" value="${esc(mobile)}" placeholder="10 digit mobile">
       <div class="err" id="e"></div></div>
+    <div class="field" style="margin:0"><label>Male / Female</label>
+      <div class="chips wrap gpick" id="gd">${Object.entries(GENDER).map(([k, t]) => `<button type="button" class="chip${(c ? c.gender : q.get('g')) === k ? ' on' : ''}" data-gd="${k}">${k === 'm' ? '👨' : '👩'} ${t}</button>`).join('')}</div>
+      <div class="small muted" style="margin-top:6px">Chunne par order me sirf unke kapde dikhenge.</div></div>
   </form>
   <div class="savebar"><div class="in">
     <button class="btn ghost" data-back="${c ? '/c/' + c.id : '/'}">Cancel</button>
     <button class="btn primary" id="save">${c ? 'Save' : 'Save customer'}</button></div></div>`;
   const n = $('#n'), m = $('#m'), e = $('#e');
+  let gender = c ? (c.gender || '') : '';
+  $('#gd').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-gd]'); if (!b) return;
+    gender = gender === b.dataset.gd ? '' : b.dataset.gd;
+    $$('#gd .chip').forEach(x => x.classList.toggle('on', x.dataset.gd === gender));
+  });
   (name ? m : n).focus();
   const submit = async ev => {
     ev && ev.preventDefault();
@@ -514,7 +538,7 @@ function CustomerForm(id, q) {
     const dup = customers.find(x => x.mobile === mb && (!c || x.id !== c.id));
     if (dup) { e.innerHTML = `Ye number pehle se <b>${esc(dup.name)}</b> ke naam hai. <a href="#/c/${dup.id}" style="text-decoration:underline">Open karein</a>`; return; }
     const now = Date.now();
-    const rec = c ? {...c, name:nm, mobile:mb, updatedAt:now} : {id:uid(), name:nm, mobile:mb, createdAt:now, updatedAt:now, count:0};
+    const rec = c ? {...c, name:nm, mobile:mb, gender, updatedAt:now} : {id:uid(), name:nm, mobile:mb, gender, createdAt:now, updatedAt:now, count:0};
     await saveCustomer(rec);
     askPersist();
     toast(c ? 'Saved ✓' : 'Customer saved ✓');
@@ -544,7 +568,8 @@ async function CustomerView(id, done) {
   app.innerHTML = header(c.name, fmtMobile(c.mobile), '/', `<a class="icon-btn" href="#/c/${c.id}/edit" aria-label="Edit">${ICON.edit}</a>`) + `
   <div class="fade">
   <section class="card hero">${avatar(c, true)}
-    <div class="grow"><h2>${esc(c.name)}</h2><div class="muted">${esc(fmtMobile(c.mobile))}</div>
+    <div class="grow"><h2>${esc(c.name)}</h2><div class="muted">${esc(fmtMobile(c.mobile))}${c.gender ? ' · ' + GENDER[c.gender] : ''}</div>
+      ${c.gender ? '' : `<div class="chips wrap gpick" style="margin-top:8px">${Object.entries(GENDER).map(([k, t]) => `<button class="chip sm" data-setgd="${k}">${k === 'm' ? '👨' : '👩'} ${t}</button>`).join('')}</div>`}
       <div class="actions"><a class="pill" href="tel:+91${c.mobile}">${ICON.phone} Call</a>
         <a class="pill wa" href="https://wa.me/91${c.mobile}" target="_blank" rel="noopener">${ICON.wa} WhatsApp</a></div></div>
   </section>
@@ -564,6 +589,9 @@ async function CustomerView(id, done) {
   <button class="btn danger block" id="delc" style="margin-top:28px">Delete customer</button>
   </div>`;
   $$('[data-view]').forEach(im => im.addEventListener('click', () => showPhoto(im.src)));
+  $$('[data-setgd]').forEach(b => b.addEventListener('click', async () => {
+    await saveCustomer({...c, gender: b.dataset.setgd, updatedAt: Date.now()}); toast(GENDER[b.dataset.setgd] + ' ✓'); route();
+  }));
   $('#pgpic').addEventListener('change', async e => {
     const f = e.target.files[0]; if (!f) return;
     try { await dbPut('pages', {id: uid(), customerId: c.id, blob: await compressImage(f, 1800, 0.8), createdAt: Date.now()}); askPersist(); toast('Page save ho gaya ✓'); route(); }
@@ -715,14 +743,21 @@ function renderEditor(d, ctx) {
     rerender();
   }));
 }
-function editorShell(title, sub, backTo, saveText) {
+const allChip = list => list.length < GARMENTS.length ? `<button class="chip more" data-all>Sab kapde ▸</button>` : '';
+function editorShell(title, sub, backTo, saveText, list = GARMENTS, cur) {
+  const chipsOf = l => l.map(g => `<button class="chip${g.k === cur ? ' on' : ''}" data-g="${g.k}">${esc(g.n)}</button>`).join('');
   app.innerHTML = header(title, sub, backTo) + `
     <div class="sec" style="margin-top:16px">Kapda (Garment)</div>
-    <div class="chips" id="gchips">${GARMENTS.map(g => `<button class="chip" data-g="${g.k}">${esc(g.n)}</button>`).join('')}</div>
+    <div class="chips" id="gchips">${chipsOf(list)}${allChip(list)}</div>
     <div id="body"></div>
     <div class="savebar"><div class="in">
       <button class="btn ghost" data-back="${esc(backTo)}">Cancel</button>
       <button class="btn primary" id="save">${esc(saveText)}</button></div></div>`;
+  $('#gchips').addEventListener('click', e => {
+    if (!e.target.closest('[data-all]')) return;
+    const on = ($('#gchips .chip.on') || {}).dataset;
+    cur = on && on.g; $('#gchips').innerHTML = chipsOf(GARMENTS);
+  });
 }
 // Validates the draft and writes the measurement + photos. Returns the record, or null if invalid.
 async function writeNaap(d, c, m, unit, extra = {}, allowEmpty = false) {
@@ -767,12 +802,12 @@ async function NaapForm(cid, mid, q, done) {
   const ms = await measFor(cid);
   const from = q.get('from') ? ms.find(x => x.id === q.get('from')) : null;
   const d = newDraft(m, from);
-  if (!m && !from) d.garment = q.get('g') || (ms[0] && ms[0].garment) || 'shirt';
+  if (!m && !from) d.garment = q.get('g') || (ms[0] && ms[0].garment) || garmentsFor(c)[0].k;
   if (m) d.photos = await photosFor(m.id);
   if (!done()) return;
   const unit = m ? (m.unit || 'in') : settings.unit;
   const ctx = {unit, isNew: !m, lastOf: g => ms.find(x => x.garment === g && (!m || x.id !== m.id))};
-  editorShell(m ? 'Edit naap' : 'Naya naap', c.name + ' · ' + fmtMobile(c.mobile), m ? '/m/' + m.id : '/c/' + c.id, 'Save naap');
+  editorShell(m ? 'Edit naap' : 'Naya naap', c.name + ' · ' + fmtMobile(c.mobile), m ? '/m/' + m.id : '/c/' + c.id, 'Save naap', garmentsFor(c, d.garment), d.garment);
   $('#gchips').addEventListener('click', e => { const b = e.target.closest('[data-g]'); if (!b) return; syncDraft(d); d.garment = b.dataset.g; renderEditor(d, ctx); });
   renderEditor(d, ctx);
   const on = $('#gchips .chip.on'); if (on) on.scrollIntoView({inline:'center', block:'nearest'});
@@ -807,6 +842,13 @@ async function OrderView(oid, done) {
   if (!done()) return;
   const p = payInfo(o);
   const late = !o.pickedUp && o.delivery && o.delivery < today();
+  const addChips = list => list.map(g => `<a class="chip" href="#/o/${o.id}/item?g=${g.k}">+ ${esc(g.n)}</a>`).join('');
+  const kids = [...new Set(o.items.map(it => it.karigar).filter(k => k && (settings.karigars || []).some(x => x.id === k)))];
+  const kStat = kid => {
+    const its = o.items.filter(it => it.karigar === kid);
+    const st = its.map(it => it.kStage).filter(Boolean);
+    return st.length ? kStageName(st.sort((a, b) => kIdx(a) - kIdx(b))[0]) : its.some(it => it.kSent) ? 'Bheja, jawab nahi aaya' : 'Abhi bheja nahi';
+  };
   app.innerHTML = header('Order #' + (o.no || ''), c.name + ' · ' + fmtMobile(c.mobile), '/c/' + c.id) + `
   <div class="fade">
     <div class="card">
@@ -823,6 +865,14 @@ async function OrderView(oid, done) {
       <div class="stages">${STAGES.map(([k, t], i) => `<button class="stg${(o.stage || 'new') === k ? ' on' : ''}${STAGES.findIndex(s => s[0] === (o.stage || 'new')) > i ? ' past' : ''}" data-stage="${k}">${i + 1}. ${t}</button>`).join('')}</div>
       ${o.stage === 'ready' ? `<a class="btn wa block" style="margin-top:12px" target="_blank" rel="noopener" href="${waLink(c, readyText(c, o))}">${ICON.wa} Customer ko "Ready" message bhejo</a>` : ''}
     </div>` : ''}
+    ${kids.length && !o.pickedUp ? `<div class="card">
+      <div class="lbl">Karigar ko kaam bhejo</div>
+      ${kids.map(kid => `<div class="krow"><div class="grow"><b>👷 ${esc(karigarName(kid))}</b>
+          <div class="small muted">${o.items.filter(it => it.karigar === kid).map(it => esc(gOf(it.garment).n) + (it.qty > 1 ? ' ×' + it.qty : '')).join(', ')} · ${esc(kStat(kid))}</div></div>
+        <button class="btn sm wa" data-sendk="${esc(kid)}">${ICON.wa} Bhejo</button>
+        ${items.some(x => x.it.karigar === kid && x.photos.length) ? `<button class="btn sm ghost" data-kphoto="${esc(kid)}" aria-label="Photo bhejo">${ICON.camera}</button>` : ''}</div>`).join('')}
+      <div class="small muted" style="margin-top:8px">Karigar ko WhatsApp par link jaata hai. Usme poora naap khulta hai. Kaam hone par wo "Ho gaya" dabayega aur aapko link aayega.</div>
+    </div>` : ''}
     <div class="card">
       <div class="lbl">Silai ki baat (voice note)</div>
       <div id="voices">${voices.map(v => `<div class="voice"><audio controls preload="metadata" src="${voiceURL(v)}"></audio>
@@ -838,12 +888,12 @@ async function OrderView(oid, done) {
         <div class="grow">
           <div class="ihead"><b>${i + 1}. ${esc(gOf(it.garment).n)}${it.qty > 1 ? ' × ' + it.qty : ''}</b><span>${it.rate != null ? rs(itemAmt(it)) : ''}</span></div>
           <div class="imeta">${[it.tag ? 'Tag ' + esc(it.tag) : '', it.color ? esc(it.color) : ''].filter(Boolean).join(' · ') || '<span class="muted">Tag / rang nahi likha</span>'}</div>
-          ${it.karigar ? `<div class="imeta">👷 ${esc(karigarName(it.karigar))}${it.kRate != null ? ' · ' + rs(it.kRate * (it.qty || 1)) : ''}</div>` : ''}
+          ${it.karigar ? `<div class="imeta">👷 ${esc(karigarName(it.karigar))}${it.kRate != null ? ' · ' + rs(it.kRate * (it.qty || 1)) : ''}${it.kStage ? ' · <b>' + esc(kStageName(it.kStage)) + '</b>' : ''}</div>` : ''}
           <div class="imeta muted">${esc(naapSummary(m, 5) || 'Naap nahi likha')}</div>
         </div></a>`).join('')}
     <div class="card">
       <div class="lbl">${o.items.length ? 'Aur kapda jodo' : 'Kya banwana hai? Kapda chuno'}</div>
-      <div class="chips wrap">${GARMENTS.map(g => `<a class="chip" href="#/o/${o.id}/item?g=${g.k}">+ ${esc(g.n)}</a>`).join('')}</div>
+      <div class="chips wrap" id="ochips">${addChips(garmentsFor(c))}${allChip(garmentsFor(c))}</div>
     </div>
     ${o.items.length ? `
     <div class="card">
@@ -895,6 +945,9 @@ async function OrderView(oid, done) {
   });
   $$('[data-view]').forEach(im => im.addEventListener('click', () => showPhoto(im.src)));
   const reload = msg => { toast(msg); route(); };
+  $('#ochips').addEventListener('click', e => { if (e.target.closest('[data-all]')) { e.preventDefault(); $('#ochips').innerHTML = addChips(GARMENTS); } });
+  $$('[data-sendk]').forEach(b => b.addEventListener('click', async () => { if (await sendJob(o.id, b.dataset.sendk)) route(); }));
+  $$('[data-kphoto]').forEach(b => b.addEventListener('click', () => shareJobPhotos(o, c, b.dataset.kphoto, items)));
   const pb = $('#paybtn');
   if (pb) pb.addEventListener('click', async () => {
     const first = !o.payments.length && !o.pickedUp;
@@ -967,10 +1020,10 @@ async function ItemForm(oid, iid, q, done) {
   d.item = it ? {qty: String(it.qty || 1), rate: it.rate != null ? String(it.rate) : '', color: it.color || '', tag: it.tag || '',
       karigar: it.karigar || '', kRate: it.kRate != null ? String(it.kRate) : ''}
     : {qty: '1', rate: '', color: '', tag: '', karigar: '', kRate: ''};
-  if (it) d.garment = it.garment; else fill(q.get('g') || 'shirt');
+  if (it) d.garment = it.garment; else fill(q.get('g') || garmentsFor(c)[0].k);
   const unit = m ? (m.unit || 'in') : settings.unit;
   const ctx = {unit, isNew: !it, lastOf};
-  editorShell(it ? 'Kapda edit' : 'Kapda jodo', `${c.name} · Order #${o.no}`, '/o/' + o.id, it ? 'Save' : 'Order me jodo');
+  editorShell(it ? 'Kapda edit' : 'Kapda jodo', `${c.name} · Order #${o.no}`, '/o/' + o.id, it ? 'Save' : 'Order me jodo', garmentsFor(c, d.garment), d.garment);
   $('#gchips').addEventListener('click', e => {
     const b = e.target.closest('[data-g]'); if (!b) return;
     syncDraft(d);
@@ -996,7 +1049,8 @@ async function ItemForm(oid, iid, q, done) {
     const qty = Math.max(1, int(d.item.qty) || 1), rate = int(d.item.rate);
     const rec = await writeNaap(d, c, m, unit, {orderId: o.id, date: m ? m.date : o.date}, true); if (!rec) return;
     const kRate = d.item.karigar ? int(d.item.kRate) : null;
-    const item = {id: it ? it.id : uid(), measurementId: rec.id, garment: d.garment, qty, rate, color: d.item.color.trim(), tag: d.item.tag.trim(),
+    const keepK = it && it.karigar === (d.item.karigar || '') ? {kStage: it.kStage, kSent: it.kSent, kAt: it.kAt} : {};   // karigar badla to status naya
+    const item = {...keepK, id: it ? it.id : uid(), measurementId: rec.id, garment: d.garment, qty, rate, color: d.item.color.trim(), tag: d.item.tag.trim(),
       karigar: d.item.karigar || '', kRate};
     if (kRate != null) settings.kRates = {...(settings.kRates || {}), [d.garment]: kRate};
     const fresh = await dbGet('orders', o.id) || o;
@@ -1296,7 +1350,15 @@ async function Karigars(done) {
     : `<div class="empty"><div class="big">👷</div><h3>Abhi koi karigar nahi</h3><p>Karigar jodo, phir order me har kapde par chuno ki kaun silega aur use kitna dena hai.</p></div>`}
     <button class="btn gold block" id="addk">${ICON.plus} Karigar jodo</button>
     <p class="small muted" style="margin:14px 20px">Mazdoori tab judti hai jab order <b>Ready</b> ya <b>Delivered</b> ho jaye.</p>
+    <div class="card"><div class="lbl">Update paste karo</div>
+      <div class="small muted" style="margin-bottom:8px">Karigar ka WhatsApp link app me na khule (jaise iPhone par), to link copy karke yahan daalo.</div>
+      <div class="extra" style="grid-template-columns:1fr auto"><input class="input" id="updlink" placeholder="Link yahan paste karo" autocomplete="off"><button class="btn sm primary" id="updgo">Kholo</button></div></div>
   </div>`;
+  $('#updgo').addEventListener('click', () => {
+    const v = $('#updlink').value.trim(), mt = v.match(/#\/(upd|job)\?d=([\w-]+)/);
+    if (!mt) return toast('Ye sahi link nahi hai');
+    go(`/${mt[1]}?d=${mt[2]}`);
+  });
   $('#addk').addEventListener('click', async () => {
     const r = await formDialog('Naya karigar', [{id: 'name', label: 'Naam', placeholder: 'e.g. Salim bhai'}, {id: 'mobile', label: 'Mobile (optional)', type: 'tel', mode: 'numeric'}],
       'Jodo', v => v.name ? '' : 'Naam likhiye');
@@ -1312,7 +1374,7 @@ async function KarigarView(id, done) {
   const k = b.k;
   const workRow = ({o, c, it, amt}) => `<a class="row" href="#/o/${o.id}"><div class="dot">#${esc(o.no || '')}</div>
     <div class="main"><div class="title">${esc(gOf(it.garment).n)}${it.qty > 1 ? ' × ' + it.qty : ''} <span class="muted small">· ${esc(c.name)}</span></div>
-      <div class="meta">${esc(stageName(o))}${it.tag ? ' · Tag ' + esc(it.tag) : ''}${o.delivery && !o.pickedUp ? ' · Delivery ' + esc(fmtDate(o.delivery)) : ''}</div></div>
+      <div class="meta">${esc(stageName(o))}${it.kStage ? ' · 👷 ' + esc(kStageName(it.kStage)) : it.kSent ? ' · Bheja' : ''}${it.tag ? ' · Tag ' + esc(it.tag) : ''}${o.delivery && !o.pickedUp ? ' · Delivery ' + esc(fmtDate(o.delivery)) : ''}</div></div>
     <div class="end">${it.kRate != null ? rs(amt) : '—'}</div>${ICON.chev}</a>`;
   app.innerHTML = header(k.name, k.mobile ? fmtMobile(k.mobile) : 'Karigar', '/karigar', `<button class="icon-btn" id="editk" aria-label="Edit">${ICON.edit}</button>`) + `
   <div class="fade">
@@ -1349,6 +1411,178 @@ async function KarigarView(id, done) {
     settings.karigars = settings.karigars.filter(x => x.id !== k.id); await saveSettings();
     for (const x of b.pays) await dbDel('ledger', x.id);
     toast('Karigar hata diya'); go('/karigar', true);
+  });
+}
+
+// ---------- Karigar link (WhatsApp) ----------
+// Dukaan → karigar: "#/job?d=…" link me order ka naap (koi server nahi, data link me hi hai).
+// Karigar → dukaan: "#/upd?d=…" link; dabane par order me karigar ki stage lagti hai.
+const KSTAGES = [['got', 'Kaam mila'], ['cutting', 'Cutting'], ['silai', 'Silai chal rahi'], ['done', 'Ho gaya ✓']];
+const kIdx = s => KSTAGES.findIndex(x => x[0] === s);
+const kStageName = s => (KSTAGES.find(x => x[0] === s) || ['', ''])[1];
+const KMSG = {got: 'kaam mil gaya 👍', cutting: 'cutting shuru ho gayi ✂️', silai: 'silai chal rahi hai 🧵', done: 'kaam ho gaya ✅'};
+function b64e(s) { let bin = ''; for (const x of new TextEncoder().encode(s)) bin += String.fromCharCode(x); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function b64d(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return new TextDecoder().decode(Uint8Array.from(atob(s), ch => ch.charCodeAt(0))); }
+const appBase = () => location.origin + location.pathname;
+const packLink = (r, obj) => `${appBase()}#/${r}?d=${b64e(JSON.stringify(obj))}`;
+const unpack = d => { try { return JSON.parse(b64d(d || '')); } catch (e) { return null; } };
+const cleanMobile = s => { let m = String(s || '').replace(/\D/g, ''); if (m.length > 10) m = m.slice(-10); return /^[6-9]\d{9}$/.test(m) ? m : ''; };
+const waTo = (mobile, text) => `https://wa.me/${mobile ? '91' + mobile : ''}?text=${encodeURIComponent(text)}`;
+
+async function jobPayload(o, c, kid) {
+  const it = [];
+  for (const x of o.items.filter(y => y.karigar === kid)) {
+    const m = await dbGet('measurements', x.measurementId);
+    it.push({i: x.id, g: gOf(x.garment).n, q: x.qty || 1, t: x.tag || '', r: x.color || '', kr: x.kRate, u: m && m.unit === 'cm' ? 'cm' : 'in',
+      f: m ? Object.entries(m.values || {}).map(([k, v]) => [fieldLabel(k), fmtVal(v, m.unit)]) : [],
+      x: m ? (m.extras || []).map(e => [e.label, e.value]) : [], op: (m && m.options) || {}, nt: (m && m.notes) || ''});
+  }
+  return {v: 1, s: settings.shop || '', sm: settings.shopMobile || '', o: o.id, n: o.no, c: c.name, dl: o.delivery || '', tr: o.trial || '',
+    k: kid, kn: karigarName(kid), it, at: Date.now()};
+}
+// Returns true if WhatsApp was opened.
+async function sendJob(oid, kid) {
+  const k = (settings.karigars || []).find(x => x.id === kid); if (!k) return false;
+  if (!settings.shopMobile) {
+    const r = await formDialog('Aapka (dukaan ka) mobile — karigar isi par "Ho gaya" bhejega', [{id: 'm', label: 'Mobile', type: 'tel', mode: 'numeric'}],
+      'Aage', v => cleanMobile(v.m) ? '' : 'Sahi 10 digit mobile likhiye');
+    if (!r) return false;
+    settings.shopMobile = cleanMobile(r.m); await saveSettings();
+  }
+  if (!k.mobile) {
+    const r = await formDialog(`${k.name} ka mobile (WhatsApp)`, [{id: 'm', label: 'Mobile', type: 'tel', mode: 'numeric'}],
+      'Aage', v => cleanMobile(v.m) ? '' : 'Sahi 10 digit mobile likhiye');
+    if (!r) return false;
+    k.mobile = cleanMobile(r.m); await saveSettings();
+  }
+  const o = await dbGet('orders', oid); const c = o && byId(o.customerId); if (!c) return false;
+  const job = await jobPayload(o, c, kid);
+  const L = [`${k.name} ji, naya kaam 🧵`, `Order #${o.no} · ${job.it.map(x => x.g + (x.q > 1 ? ' ×' + x.q : '')).join(', ')}`];
+  if (o.delivery) L.push(`Delivery: ${fmtDate(o.delivery)}`);
+  L.push('', 'Poora naap is link par kholo:', packLink('job', job));
+  if (settings.shop) L.push('', `— ${settings.shop}`);
+  window.open(waTo(k.mobile, L.join('\n')), '_blank');
+  for (const it of o.items) if (it.karigar === kid) it.kSent = today();
+  await saveOrder(o);
+  return true;
+}
+async function shareJobPhotos(o, c, kid, items) {
+  const files = [];
+  for (const {it, photos} of items) if (it.karigar === kid) photos.forEach((p, i) => files.push(new File([p.blob], `order${o.no}-${gOf(it.garment).n}-${i + 1}.jpg`.replace(/[^\w.-]/g, '_'), {type: p.blob.type || 'image/jpeg'})));
+  const text = `Order #${o.no} ke kapde ki photo`;
+  if (files.length && navigator.canShare && navigator.canShare({files})) { try { await navigator.share({files, text}); } catch (e) {} }
+  else toast('Is phone par photo share nahi hota. Photo WhatsApp se alag bhejo.');
+}
+
+// Dukaan: karigar ka update link khula
+async function UpdateView(q, done) {
+  const u = unpack(q.get('d'));
+  if (!u || u.v !== 1 || !u.o || !u.k || !KMSG[u.s]) { app.innerHTML = header('Karigar update', '', '/') + `<div class="empty"><h3>Link sahi nahi hai</h3></div>`; return; }
+  const o = await dbGet('orders', u.o);
+  if (!done()) return;
+  const c = o && byId(o.customerId);
+  const its = o ? o.items.filter(it => it.karigar === u.k && (!u.i || u.i.includes(it.id))) : [];
+  if (!c || !its.length) {
+    app.innerHTML = header('Karigar update', '', '/') + `<div class="fade"><div class="card">
+      <p><b>${esc(u.kn || 'Karigar')}</b>: Order #${esc(u.n || '')} — ${esc(KMSG[u.s])}</p>
+      <p class="small muted">Ye order is app me nahi mila. iPhone par link Safari me khulta hai, app me nahi. Link copy karo, phir Naap Book app → <b>Karigar</b> → <b>Update paste karo</b> me daalo. Ya order kholkar stage khud badlo.</p>
+      <button class="btn primary block" id="cp">${ICON.copy} Link copy karo</button></div></div>`;
+    $('#cp').addEventListener('click', async () => { try { await navigator.clipboard.writeText(location.href); toast('Copied ✓'); } catch (e) { toast('Copy nahi hua'); } });
+    return;
+  }
+  app.innerHTML = header('Karigar update', c.name + ' · Order #' + o.no, '/o/' + o.id) + `<div class="fade">
+    <div class="card"><p style="margin-top:0"><b>👷 ${esc(karigarName(u.k))}</b></p>
+      <p>${its.map(it => esc(gOf(it.garment).n) + (it.qty > 1 ? ' ×' + it.qty : '')).join(', ')} — <b>${esc(KMSG[u.s])}</b></p>
+      <p class="small muted" style="margin-bottom:0">${esc(fmtDate(dayOf(u.at || Date.now())))}</p></div>
+    <button class="btn gold block" id="apply">Order me update karo</button>
+    <a class="btn ghost block" href="#/o/${o.id}" style="margin-top:10px">Order kholo</a></div>`;
+  $('#apply').addEventListener('click', async () => {
+    const f = await dbGet('orders', o.id); if (!f) return;
+    for (const it of f.items) if (it.karigar === u.k && (!u.i || u.i.includes(it.id)) && !(it.kAt > u.at)) { it.kStage = u.s; it.kAt = u.at || Date.now(); }
+    const si = STAGES.findIndex(s => s[0] === (f.stage || 'new'));
+    if (['cutting', 'silai'].includes(u.s) && STAGES.findIndex(s => s[0] === u.s) > si && !f.pickedUp) f.stage = u.s;
+    await saveOrder(f);
+    const kItems = f.items.filter(it => it.karigar);
+    if (u.s === 'done' && !f.pickedUp && f.stage !== 'ready' && kItems.every(it => it.kStage === 'done')) {
+      if (await ask(`Sab kapde ban gaye. Order #${f.no} Ready kar dein?`, 'Ready karo', false)) {
+        f.stage = 'ready'; f.readyAt = today(); await saveOrder(f);
+        if (await ask(`${c.name} ko WhatsApp par bata dein?`, 'WhatsApp karo', false)) window.open(waLink(c, readyText(c, f)), '_blank');
+      }
+    }
+    toast('Update ho gaya ✓'); go('/o/' + o.id, true);
+  });
+}
+
+// Karigar ka phone: "Mera kaam" (meta 'jobs' me save)
+let jobs = [];
+async function loadJobs() {
+  const r = await dbGet('meta', 'jobs'); jobs = (r && Array.isArray(r.list)) ? r.list : [];
+  const cut = Date.now() - 60 * 864e5, n = jobs.length;
+  jobs = jobs.filter(j => !(j.status === 'done' && (j.doneAt || 0) < cut));
+  if (jobs.length !== n) await saveJobs();
+}
+async function saveJobs() { await dbPut('meta', {k: 'jobs', list: jobs}); }
+async function JobImport(q) {
+  const j = unpack(q.get('d'));
+  if (!j || j.v !== 1 || !j.o || !j.k || !Array.isArray(j.it)) { app.innerHTML = header('Kaam', '', '/') + `<div class="empty"><h3>Link sahi nahi hai</h3><p>Dukaan se link dobara mangwao.</p></div>`; return; }
+  const id = j.o + '_' + j.k;
+  const ex = jobs.find(x => x.id === id);
+  const rec = {...j, id, status: ex ? ex.status : '', doneAt: ex ? ex.doneAt : 0, recvAt: ex ? ex.recvAt : Date.now()};
+  jobs = [rec, ...jobs.filter(x => x.id !== id)];
+  await saveJobs(); askPersist();
+  go('/job/' + encodeURIComponent(id), true);
+}
+const jobDue = j => j.it.reduce((s, x) => s + (x.kr || 0) * (x.q || 1), 0);
+const jobRow = j => `<a class="row" href="#/job/${encodeURIComponent(j.id)}"><div class="dot">#${esc(j.n || '')}</div>
+  <div class="main"><div class="title">${esc(j.it.map(x => x.g + (x.q > 1 ? ' ×' + x.q : '')).join(', '))}</div>
+    <div class="meta">${esc(j.s || 'Dukaan')}${j.c ? ' · ' + esc(j.c) : ''}</div>
+    <div class="meta badges"><span class="badge ${j.status === 'done' ? 'ok' : j.status ? 'part' : 'wait'}">${esc(j.status ? kStageName(j.status) : 'Naya')}</span>
+      ${j.dl && j.status !== 'done' ? `<span class="badge ${j.dl < today() ? 'due' : 'wait'}">Delivery ${esc(fmtDate(j.dl))}</span>` : ''}</div></div>${ICON.chev}</a>`;
+const sortJobs = l => [...l].sort((a, b) => ((a.status === 'done') - (b.status === 'done')) || (a.dl || '9999').localeCompare(b.dl || '9999'));
+function JobsList() {
+  const open = jobs.filter(j => j.status !== 'done');
+  app.innerHTML = header('Mera kaam', `${open.length} kaam baaki`, '/') + `<div class="fade">
+    ${jobs.length ? `<div class="list" style="margin-top:14px">${sortJobs(jobs).map(jobRow).join('')}</div>`
+      : `<div class="empty"><div class="big">🧵</div><h3>Abhi koi kaam nahi</h3><p>Dukaan se WhatsApp par link aayega. Use dabao, kaam yahan aa jayega.</p></div>`}
+    <p class="small muted" style="margin:14px 20px">Link jis browser me khola, kaam usi me save hota hai.</p></div>`;
+}
+function JobView(id) {
+  const j = jobs.find(x => x.id === id); if (!j) return go('/jobs', true);
+  const total = jobDue(j);
+  app.innerHTML = header('Order #' + (j.n || ''), j.s || 'Kaam', '/jobs') + `<div class="fade">
+    <div class="card">
+      <div class="kv"><span>Dukaan</span><b>${esc(j.s || '—')}</b></div>
+      ${j.c ? `<div class="kv"><span>Customer</span><b>${esc(j.c)}</b></div>` : ''}
+      ${j.dl ? `<div class="kv"><span>Delivery</span><b>${esc(fmtDate(j.dl))}</b></div>` : ''}
+      ${j.tr ? `<div class="kv"><span>Trial</span><b>${esc(fmtDate(j.tr))}</b></div>` : ''}
+      ${total ? `<div class="kv"><span>Aapki mazdoori</span><b>${rs(total)}</b></div>` : ''}
+    </div>
+    <div class="card">
+      <div class="lbl">Kaam kahan tak pahuncha? (dabao, dukaan ko WhatsApp jayega)</div>
+      <div class="stages">${KSTAGES.map(([k, t], i) => `<button class="stg${j.status === k ? ' on' : ''}${kIdx(j.status) > i ? ' past' : ''}" data-js="${k}">${i + 1}. ${esc(t)}</button>`).join('')}</div>
+    </div>
+    ${j.it.map((x, n) => `<div class="card">
+      <div class="ihead"><b>${n + 1}. ${esc(x.g)}${x.q > 1 ? ' × ' + x.q : ''}</b><span>${x.kr != null ? rs(x.kr * (x.q || 1)) : ''}</span></div>
+      ${x.t || x.r ? `<div class="imeta">${[x.t ? 'Tag ' + esc(x.t) : '', esc(x.r)].filter(Boolean).join(' · ')}</div>` : ''}
+      <table class="mtable" style="margin-top:8px">${x.f.map(([l, v]) => `<tr><td>${esc(l)}</td><td class="v">${esc(v)}${x.u === 'cm' ? ' cm' : '"'}</td></tr>`).join('')}
+        ${(x.x || []).map(([l, v]) => `<tr><td>${esc(l)}</td><td class="v">${esc(v)}</td></tr>`).join('')}</table>
+      ${Object.keys(x.op || {}).length ? `<div class="imeta" style="margin-top:8px">${Object.entries(x.op).map(([k, v]) => esc(k) + ': <b>' + esc(v) + '</b>').join(' · ')}</div>` : ''}
+      ${x.nt ? `<div class="hint" style="margin:10px 0 0">📝 ${esc(x.nt)}</div>` : ''}
+    </div>`).join('')}
+    ${j.sm ? `<a class="btn ghost block" href="tel:+91${esc(j.sm)}">${ICON.phone} Dukaan ko call</a>` : ''}
+    <button class="btn danger block" id="deljob" style="margin-top:24px">Ye kaam list se hatao</button></div>`;
+  $$('[data-js]').forEach(b => b.addEventListener('click', async () => {
+    const s = b.dataset.js;
+    j.status = s; j.doneAt = s === 'done' ? Date.now() : 0; await saveJobs();
+    const link = packLink('upd', {v: 1, o: j.o, k: j.k, kn: j.kn, n: j.n, s, i: j.it.map(x => x.i), at: Date.now()});
+    const txt = [`Order #${j.n}${j.c ? ' (' + j.c + ')' : ''}: ${j.it.map(x => x.g + (x.q > 1 ? ' ×' + x.q : '')).join(', ')} — ${KMSG[s]}`, '',
+      'App me update karne ke liye link dabao:', link, '', `— ${j.kn || 'Karigar'}`].join('\n');
+    route();
+    window.open(waTo(j.sm, txt), '_blank');
+  }));
+  $('#deljob').addEventListener('click', async () => {
+    if (!await ask('Ye kaam list se hata dein?', 'Hatao')) return;
+    jobs = jobs.filter(x => x.id !== j.id); await saveJobs(); toast('Hata diya'); go('/jobs', true);
   });
 }
 
@@ -1427,6 +1661,7 @@ async function GarmentEdit(k, done) {
   const base = g && !g.custom ? BASE_GARMENTS.find(x => x.k === g.k) : null;
   let sel = g ? [...g.f] : ['length', 'chest', 'waist', 'shoulder'];
   let name = g ? g.n : '';
+  let sx = g ? (g.s || 'b') : 'b';
   const draw = () => {
     const rest = Object.keys(FIELDS).filter(f => !sel.includes(f));
     app.innerHTML = header(g ? g.n : 'Apna kapda', g ? 'Naap ke field chuno' : 'Naya kapda banao', '/settings') + `
@@ -1434,6 +1669,8 @@ async function GarmentEdit(k, done) {
       <div class="card">
         <div class="field"><label for="gname">Kapde ka naam</label>
           <input class="input" id="gname" value="${esc(name)}" placeholder="e.g. Pathani suit" ${base ? 'disabled' : ''} autocomplete="off"></div>
+        ${base ? '' : `<div class="lbl">Kiske liye</div><div class="chips wrap" style="margin-bottom:14px">${[['m', '👨 Male'], ['f', '👩 Female'], ['b', 'Dono']].map(([k, t]) =>
+          `<button class="chip sm${sx === k ? ' on' : ''}" data-sx="${k}">${t}</button>`).join('')}</div>`}
         <div class="lbl">Ye naap lenge (${sel.length}) — hatane ke liye dabao</div>
         <div class="chips wrap" style="margin-bottom:14px">${sel.map(f => `<button class="chip sm on" data-tf="${esc(f)}">✓ ${esc(fieldLabel(f))}</button>`).join('') || '<span class="small muted">Koi field nahi</span>'}</div>
         <div class="lbl">Aur field — jodne ke liye dabao</div>
@@ -1449,6 +1686,7 @@ async function GarmentEdit(k, done) {
       <p class="small muted" style="margin:14px 20px">Purane naap me jo number likhe hain wo kabhi nahi hat-te, field hatane par bhi.</p>
     </div>`;
     $('#gname').addEventListener('input', e => { name = e.target.value; });
+    $$('[data-sx]').forEach(b => b.addEventListener('click', () => { sx = b.dataset.sx; draw(); }));
     $$('[data-tf]').forEach(b => b.addEventListener('click', () => {
       const f = b.dataset.tf; sel = sel.includes(f) ? sel.filter(x => x !== f) : [...sel, f]; draw();
     }));
@@ -1470,7 +1708,7 @@ async function GarmentEdit(k, done) {
         const n = name.trim(); if (!n) return toast('Kapde ka naam likhiye');
         const list = [...(settings.customG || [])];
         const i = g ? list.findIndex(x => x.k === g.k) : -1;
-        const rec = {k: g ? g.k : 'c' + uid(), n, f: sel};   // saving also un-hides
+        const rec = {k: g ? g.k : 'c' + uid(), n, f: sel, s: sx};   // saving also un-hides
         if (i >= 0) list[i] = rec; else list.push(rec);
         settings.customG = list;
       }
@@ -1807,6 +2045,7 @@ function makeAppleIcon() {
     await openDB();
     const s = await dbGet('meta', 'settings'); if (s) { const {k, ...rest} = s; settings = {...settings, ...rest}; }
     applyCustom();
+    await loadJobs();
     customers = (await dbAll('customers')).map(c => ({...c, nameLower:(c.name || '').toLowerCase()}));
     await migrate();
     if (hasPin()) await lockNow();

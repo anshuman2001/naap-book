@@ -20,6 +20,8 @@ later **Payment lo** / **Pickup ho gaya**.
 - **Hisaab** (per month): aamdani from customers, kharcha, karigar payments, bachat, roz ki aamdani.
 - **Voice note** per order (silai ki baat), deleted after 30 days like cloth photos.
 - **Purani copy ke page**: photos of old notebook pages per customer, kept forever and backed up.
+- **Male / Female**: set on the customer; only that side's kapde show (a "Sab kapde" chip shows all).
+- **Karigar link**: "Karigar ko kaam bhejo" sends a WhatsApp link (`#/job?d=…`, data inside the link, no server). It opens the job (naap, tag, rang, mazdoori) on the karigar's phone under "Mera kaam". Each stage tap sends a `#/upd?d=…` link back; opening it updates the order. On iPhone, paste the link in Karigar → "Update paste karo".
 - **PIN lock** (Settings → PIN lock): a 4-digit PIN asked on open and after the app was in the background
   (Turant / 1 / 5 / 15 min). Only a salted SHA-256 hash is stored, on the phone; the PIN is never in backups.
   A forgotten PIN cannot be recovered: clear the site data and restore a backup.

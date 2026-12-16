@@ -1,5 +1,5 @@
 // Naap Book service worker: app works fully offline after first open.
-const CACHE = 'naapbook-v7';
+const CACHE = 'naapbook-v8';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-maskable.svg'];
 
 self.addEventListener('install', e => {

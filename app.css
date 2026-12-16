@@ -204,6 +204,14 @@ textarea.input{height:auto;min-height:96px;padding:12px 14px;resize:vertical;lin
 /* Voice notes */
 .voice{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .voice audio{flex:1;min-width:0;height:40px}
+.card .kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+.card .kv:last-child{border-bottom:0}
+.krow{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.krow:last-of-type{border-bottom:0}
+.krow .btn.sm{flex:none}
+.krow .grow{flex:1;min-width:0}
+.chip.more{border-style:dashed;color:var(--navy)}
+.gpick .chip{min-width:110px}
 .recdot{width:22px;height:22px;border-radius:50%;background:var(--red);margin:4px auto 0;animation:pulse 1s infinite}
 @keyframes pulse{50%{opacity:.35;transform:scale(.85)}}
 /* Hisaab month switch */

@@ -9,9 +9,13 @@ const FIELDS = {
   shoulder:['Shoulder','कंधा'], sleeve:['Sleeve','बाजू'], collar:['Collar / Neck','कॉलर'], cuff:['Cuff','कफ'],
   armhole:['Armhole','मुड्ढा'], bicep:['Bicep','डोला'], thigh:['Thigh','जांघ'], knee:['Knee','घुटना'],
   bottom:['Bottom / Mohri','मोहरी'], rise:['Rise / Fly',''], ghera:['Ghera (Flare)','घेरा'], back:['Cross Back','पीठ'],
+  bust:['Bust / Chest','छाती'], upperchest:['Upper Chest','ऊपरी छाती'], underbust:['Under Bust','नीचे छाती'],
+  frontneck:['Front Neck','आगे गला'], backneck:['Back Neck','पीछे गला'], sleeveround:['Sleeve Round','बाजू मोहरी'],
+  apex:['Apex / Point','पॉइंट'], slit:['Slit','चाक'],
 };
 const FIT = ['Slim','Regular','Loose'];
-const GARMENTS = [
+const BASE_FIELDS = Object.keys(FIELDS);
+const BASE_GARMENTS = [
   {k:'shirt',  n:'Shirt',   f:['length','chest','waist','hip','shoulder','sleeve','collar','cuff','armhole'], o:{Fit:FIT, Sleeve:['Full','Half'], Pocket:['None','1','2']}},
   {k:'pant',   n:'Pant',    f:['length','waist','hip','thigh','knee','bottom','rise'], o:{Fit:FIT, Pleats:['Flat','1 Pleat','2 Pleat']}},
   {k:'kurta',  n:'Kurta',   f:['length','chest','waist','hip','shoulder','sleeve','collar','armhole','ghera'], o:{Fit:FIT}},
@@ -20,10 +24,33 @@ const GARMENTS = [
   {k:'safari', n:'Safari',  f:['length','chest','waist','hip','shoulder','sleeve','collar'], o:{Fit:FIT, Sleeve:['Full','Half']}},
   {k:'jacket', n:'Nehru Jacket', f:['length','chest','waist','hip','shoulder','collar'], o:{Fit:FIT}},
   {k:'sherwani',n:'Sherwani',f:['length','chest','waist','hip','shoulder','sleeve','collar','ghera'], o:{Fit:FIT}},
+  // Ladies
+  {k:'blouse', n:'Blouse',  f:['length','bust','upperchest','underbust','waist','shoulder','sleeve','sleeveround','armhole','frontneck','backneck','apex'],
+    o:{Sleeve:['Sleeveless','Short','Elbow','3/4','Full'], Opening:['Front','Back','Side'], Padding:['No','Yes']}},
+  {k:'suit',   n:'Suit / Kameez', f:['length','bust','waist','hip','shoulder','sleeve','sleeveround','armhole','frontneck','backneck','ghera','slit'],
+    o:{Neck:['Round','V','Boat','Collar','Square'], Sleeve:['Sleeveless','Short','Elbow','3/4','Full']}},
+  {k:'salwar', n:'Salwar / Bottom', f:['length','waist','hip','thigh','knee','bottom'], o:{Style:['Salwar','Patiala','Churidar','Palazzo','Straight Pant']}},
+  {k:'lehenga',n:'Lehenga', f:['length','waist','hip','ghera'], o:{'Can-can':['No','Yes']}},
+  {k:'gown',   n:'Gown / Frock', f:['length','bust','waist','hip','shoulder','sleeve','armhole','frontneck','backneck','ghera'], o:{Sleeve:['Sleeveless','Short','Elbow','3/4','Full']}},
   {k:'other',  n:'Other',   f:['length','chest','waist','hip','shoulder','sleeve'], o:{}},
 ];
-const G = Object.fromEntries(GARMENTS.map(g => [g.k, g]));
+// Live list = built-in garments (with any field changes) + the tailor's own garments, "Other" last.
+// settings.customF {key:[label,'']}, settings.customG [{k,n,f}], settings.gFields {garmentKey:[fields]}
+const GARMENTS = [];
+let G = {};
 const gOf = k => G[k] || G.other;
+function applyCustom() {
+  for (const k of Object.keys(FIELDS)) if (!BASE_FIELDS.includes(k)) delete FIELDS[k];
+  const s = settings;   // called only after settings are loaded
+  for (const [k, v] of Object.entries(s.customF || {})) FIELDS[k] = [v[0], v[1] || ''];
+  const gf = s.gFields || {};
+  const fix = g => ({...g, f: (gf[g.k] || g.f).filter(k => FIELDS[k])});
+  const base = BASE_GARMENTS.map(fix);
+  const custom = (s.customG || []).map(g => fix({k: g.k, n: g.n, f: g.f || [], o: {}, custom: true, hidden: !!g.hidden}));
+  GARMENTS.length = 0;
+  GARMENTS.push(...base.filter(g => g.k !== 'other'), ...custom.filter(g => !g.hidden), base.find(g => g.k === 'other'));
+  G = Object.fromEntries([...GARMENTS, ...custom].map(g => [g.k, g]));   // hidden ones still name their old naap
+}
 
 // ---------- Helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -31,7 +58,9 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const app = $('#app');
-const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const dayOf = ts => { const d = new Date(ts); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const today = () => dayOf(Date.now());
+const addDays = (s, n) => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() + n); return dayOf(d.getTime()); };
 const fmtMobile = m => m && m.length === 10 ? m.slice(0, 5) + ' ' + m.slice(5) : (m || '');
 const fmtDate = s => {
   if (!s) return '';
@@ -140,7 +169,7 @@ function pickupDialog(due) {
 let db;
 function openDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('naapbook', 3);
+    const r = indexedDB.open('naapbook', 4);
     r.onupgradeneeded = () => {
       const d = r.result;
       if (!d.objectStoreNames.contains('customers')) d.createObjectStore('customers', {keyPath:'id'}).createIndex('mobile', 'mobile');
@@ -148,8 +177,13 @@ function openDB() {
       if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', {keyPath:'k'});
       if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', {keyPath:'id'}).createIndex('measurementId', 'measurementId');
       if (!d.objectStoreNames.contains('orders')) d.createObjectStore('orders', {keyPath:'id'}).createIndex('customerId', 'customerId');
+      // v4: kharcha + karigar payments, voice notes per order, old notebook pages per customer
+      if (!d.objectStoreNames.contains('ledger')) d.createObjectStore('ledger', {keyPath:'id'});
+      if (!d.objectStoreNames.contains('voices')) d.createObjectStore('voices', {keyPath:'id'}).createIndex('orderId', 'orderId');
+      if (!d.objectStoreNames.contains('pages')) d.createObjectStore('pages', {keyPath:'id'}).createIndex('customerId', 'customerId');
     };
-    r.onsuccess = () => { db = r.result; res(db); };
+    r.onblocked = () => toast('App ek aur tab me khula hai — use band karke dobara kholiye');
+    r.onsuccess = () => { db = r.result; db.onversionchange = () => { db.close(); location.reload(); }; res(db); };
     r.onerror = () => rej(r.error);
   });
 }
@@ -166,21 +200,25 @@ const ordersFor = async cid => (await P(store('orders').index('customerId').getA
 const PHOTO_DAYS = 30, MAX_PHOTOS = 3;
 const photosFor = async mid => mid ? (await P(store('photos').index('measurementId').getAll(mid))).sort((a, b) => a.createdAt - b.createdAt) : [];
 const photoDaysLeft = p => Math.max(0, PHOTO_DAYS - Math.floor((Date.now() - p.createdAt) / 864e5));
-async function cleanupPhotos() {
+async function cleanupPhotos() {   // cloth photos and voice notes; notebook pages are kept forever
   const cut = Date.now() - PHOTO_DAYS * 864e5;
   for (const p of await dbAll('photos')) if (p.createdAt < cut) await dbDel('photos', p.id);
+  for (const v of await dbAll('voices')) if (v.createdAt < cut) await dbDel('voices', v.id);
 }
+const voicesFor = async oid => (await P(store('voices').index('orderId').getAll(oid))).sort((a, b) => a.createdAt - b.createdAt);
+const pagesFor = async cid => (await P(store('pages').index('customerId').getAll(cid))).sort((a, b) => a.createdAt - b.createdAt);
 async function deletePhotosOf(mid) { for (const p of await photosFor(mid)) await dbDel('photos', p.id); }
 const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
-async function compressImage(file) {
+async function compressImage(file, max = 1280, q = 0.72) {
   const url = URL.createObjectURL(file);
   try {
     const img = await loadImg(url);
-    const s = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
     const cv = document.createElement('canvas');
     cv.width = Math.round(img.naturalWidth * s); cv.height = Math.round(img.naturalHeight * s);
-    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-    return await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.72));
+    const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height);
+    x.drawImage(img, 0, 0, cv.width, cv.height);
+    return await new Promise(r => cv.toBlob(r, 'image/jpeg', q));
   } finally { URL.revokeObjectURL(url); }
 }
 const blobToDataURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
@@ -192,10 +230,46 @@ function showPhoto(src) {
   d.addEventListener('click', () => d.remove());
   document.body.appendChild(d);
 }
+const voiceURL = v => { if (!urlCache.has(v.id)) urlCache.set(v.id, URL.createObjectURL(v.blob)); return urlCache.get(v.id); };
+// Records from the mic (max 2 min). Resolves to a Blob, or null if cancelled / not possible.
+async function recordVoice() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast('Is phone/browser me recording nahi chalti'); return null; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
+  catch (e) { toast('Mic ki permission nahi mili'); return null; }
+  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
+  let rec;
+  try { rec = new MediaRecorder(stream, type ? {mimeType: type} : undefined); }
+  catch (e) { stream.getTracks().forEach(t => t.stop()); toast('Recording shuru nahi ho payi'); return null; }
+  const chunks = [];
+  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'dlg';
+    d.innerHTML = `<div class="dlg-box fade" style="text-align:center"><div class="recdot"></div><p style="margin:10px 0 4px">Bol rahe hain… <b id="rect">0:00</b></p>
+      <div class="small muted" style="margin-bottom:14px">Zyada se zyada 2 minute</div>
+      <div class="btn-row" style="margin:0"><button class="btn ghost" data-a="0">Cancel</button><button class="btn primary" data-a="1">■ Stop & save</button></div></div>`;
+    let keep = false, t0 = Date.now();
+    const tick = setInterval(() => {
+      const s = Math.floor((Date.now() - t0) / 1000); const el = d.querySelector('#rect');
+      if (el) el.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+      if (s >= 120) stop(true);
+    }, 300);
+    const stop = k => { keep = k; clearInterval(tick); if (rec.state !== 'inactive') rec.stop(); d.remove(); };
+    rec.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      res(keep && chunks.length ? new Blob(chunks, {type: rec.mimeType || type || 'audio/webm'}) : null);
+    };
+    d.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) stop(b.dataset.a === '1'); });
+    document.body.appendChild(d);
+    rec.start(1000);
+  });
+}
 
 // ---------- Orders & payment (whole rupees) ----------
 // order = {id, customerId, no, date, delivery, items:[{id, measurementId, garment, qty, rate, color, tag}],
-//          payments:[{id, amount, date, at, kind:'advance'|'payment'}], pickedUp:'YYYY-MM-DD'|null, createdAt, updatedAt}
+//          payments:[{id, amount, date, at, kind:'advance'|'payment'}], pickedUp:'YYYY-MM-DD'|null, createdAt, updatedAt,
+//          stage:'new'|'cutting'|'silai'|'ready', readyAt, trial:'YYYY-MM-DD'}
+// item also: karigar (id), kRate (karigar ko ek ka ₹)
 const itemAmt = it => (it.rate || 0) * (it.qty || 1);
 const orderTotal = o => o.items.some(it => it.rate != null) ? o.items.reduce((s, it) => s + itemAmt(it), 0) : null;
 const sumPay = (o, kind) => o.payments.filter(p => !kind || p.kind === kind).reduce((s, p) => s + (+p.amount || 0), 0);
@@ -206,13 +280,27 @@ function payInfo(o) {
   return {total, paid, advance, due, state, cls: due === 0 ? 'ok' : paid > 0 ? 'part' : 'due', label: total == null ? '' : due ? 'Baaki ' + rs(due) : 'Paid'};
 }
 const itemsLabel = o => o.items.map(it => gOf(it.garment).n + (it.qty > 1 ? ' ×' + it.qty : '')).join(', ');
+// Kaam ki stage: new → cutting → silai → ready; pickedUp means delivered.
+const STAGES = [['new', 'Naya'], ['cutting', 'Cutting'], ['silai', 'Silai'], ['ready', 'Ready']];
+const stageName = o => o.pickedUp ? 'Delivered' : (STAGES.find(s => s[0] === (o.stage || 'new')) || STAGES[0])[1];
 function orderBadges(o) {
   const p = payInfo(o);
   const late = !o.pickedUp && o.delivery && o.delivery < today();
   const st = o.pickedUp ? `<span class="badge ok">Pickup ✓</span>`
-    : `<span class="badge ${late ? 'due' : 'wait'}">${late ? 'Late · ' : ''}${o.delivery ? 'Delivery ' + esc(fmtDate(o.delivery)) : 'Pending'}</span>`;
+    : (o.stage === 'ready' ? `<span class="badge ok">Ready ✓</span>` : o.stage && o.stage !== 'new' ? `<span class="badge part">${esc(stageName(o))}</span>` : '') +
+      `<span class="badge ${late ? 'due' : 'wait'}">${late ? 'Late · ' : ''}${o.delivery ? 'Delivery ' + esc(fmtDate(o.delivery)) : 'Pending'}</span>` +
+      (o.trial && o.trial >= today() ? `<span class="badge wait">Trial ${esc(fmtDate(o.trial))}</span>` : '');
   return st + (p.label ? `<span class="badge ${p.cls}">${esc(p.label)}</span>` : '');
 }
+function readyText(c, o) {
+  const p = payInfo(o);
+  const L = [`Namaste ${c.name} ji,`, '', `Aapke kapde taiyaar hain ✅`, `Order #${o.no}: ${itemsLabel(o)}`];
+  if (p.total != null) L.push(p.due ? `Baaki: *${rs(p.due)}*` : 'Payment: poora mil gaya ✓');
+  L.push('', 'Jab time mile, aakar le jaiye. Slip saath laayein.');
+  if (settings.shop) L.push('', `— ${settings.shop}${settings.shopMobile ? ' (' + fmtMobile(settings.shopMobile) + ')' : ''}`);
+  return L.join('\n');
+}
+const waLink = (c, text) => `https://wa.me/91${c.mobile}?text=${encodeURIComponent(text)}`;
 const orderRow = (o, c, withName) => `
   <a class="row" href="#/o/${o.id}">${withName ? avatar(c) : `<div class="dot">#${esc(o.no || '')}</div>`}
     <div class="main"><div class="title">${withName ? esc(c.name) + ' <span class="muted small">· #' + esc(o.no || '') + '</span>' : esc(itemsLabel(o))}</div>
@@ -221,7 +309,9 @@ const orderRow = (o, c, withName) => `
 
 // ---------- State ----------
 let customers = [];          // kept in memory for instant search
-let settings = {shop:'', shopMobile:'', unit:'in', lastBackup:0, nextNo:1, rates:{}};
+let settings = {shop:'', shopMobile:'', unit:'in', lastBackup:0, nextNo:1, rates:{},
+  karigars:[], kRates:{}, customG:[], customF:{}, gFields:{}};
+const karigarName = id => ((settings.karigars || []).find(k => k.id === id) || {name: 'Karigar'}).name;
 const state = {q:''};
 const byId = id => customers.find(c => c.id === id);
 async function saveSettings() { await dbPut('meta', {k:'settings', ...settings}); }
@@ -279,7 +369,11 @@ function route() {
   if (p[0] === 'o' && p[2] === 'item') return ItemForm(p[1], p[3] || null, q, done);
   if (p[0] === 'o') return OrderView(p[1], done);
   if (p[0] === 'orders') return Orders(q, done);
+  if (p[0] === 'settings' && p[1] === 'garment') return GarmentEdit(p[2] || null, done);
   if (p[0] === 'settings') return Settings(done);
+  if (p[0] === 'karigar' && p[1]) return KarigarView(p[1], done);
+  if (p[0] === 'karigar') return Karigars(done);
+  if (p[0] === 'report') return Report(q, done);
   go('/', true);
 }
 const header = (title, sub, backTo, right = '') => `
@@ -312,14 +406,29 @@ function Home(done) {
   renderResults();
   allOrders().then(list => {
     const box = $('#otiles'); if (!box || !done() || !list.length) return;
-    let pending = 0, late = 0, dueAmt = 0, dueCount = 0;
+    const t = today(), tm = addDays(t, 1);
+    let pending = 0, late = 0, dueAmt = 0, dueCount = 0, todayIn = 0;
     for (const {o} of list) {
-      if (!o.pickedUp) { pending++; if (o.delivery && o.delivery < today()) late++; }
+      if (!o.pickedUp) { pending++; if (o.delivery && o.delivery < t) late++; }
       const d = payInfo(o).due; if (d) { dueAmt += d; dueCount++; }
+      for (const p of o.payments) if (p.date === t) todayIn += +p.amount || 0;
     }
+    // Kaam ki list: late, aaj, kal ki delivery; aaj/kal ka trial
+    const open = list.filter(x => !x.o.pickedUp);
+    const grp = [
+      ['Late — delivery nikal gayi', open.filter(x => x.o.delivery && x.o.delivery < t), 'due'],
+      ['Aaj dena hai', open.filter(x => x.o.delivery === t), 'wait'],
+      ['Kal dena hai', open.filter(x => x.o.delivery === tm), 'wait'],
+      ['Trial aaj / kal', open.filter(x => x.o.trial === t || x.o.trial === tm), 'part'],
+    ].filter(g => g[1].length);
     box.innerHTML = `<div class="tiles">
       <a class="tile" href="#/orders?f=pending"><b>${pending}</b><span>Dene baaki${late ? ` · <em>${late} late</em>` : ''}</span></a>
-      <a class="tile" href="#/orders?f=due"><b>${rs(dueAmt)}</b><span>Paise baaki (${dueCount})</span></a></div>`;
+      <a class="tile" href="#/orders?f=due"><b>${rs(dueAmt)}</b><span>Paise baaki (${dueCount})</span></a></div>
+      <div class="tiles">
+      <a class="tile" href="#/report"><b>${rs(todayIn)}</b><span>Aaj aaye · Hisaab 📊</span></a>
+      <a class="tile" href="#/karigar"><b>${(settings.karigars || []).length}</b><span>Karigar 👷</span></a></div>
+      ${grp.map(([title, rows, cls]) => `<div class="sec"><span class="badge ${cls}" style="margin:0">${esc(title)}</span> <span>${rows.length}</span></div>
+        <div class="list">${rows.map(({o, c}) => orderRow(o, c, true)).join('')}</div>`).join('')}`;
   }).catch(() => {});
 }
 function hl(text, q) {
@@ -420,7 +529,7 @@ function CustomerForm(id, q) {
 async function CustomerView(id, done) {
   const c = byId(id);
   if (!c) return go('/', true);
-  const [ms, os] = [await measFor(id), await ordersFor(id)];
+  const [ms, os, pages] = [await measFor(id), await ordersFor(id), await pagesFor(id)];
   if (!done()) return;
   const latest = {};
   ms.forEach(m => { if (!latest[m.garment]) latest[m.garment] = m; });
@@ -445,12 +554,33 @@ async function CustomerView(id, done) {
   ${ms.length ? `<div class="sec">Latest naap</div><div class="ggrid">${gcards}</div>
     <div class="sec">Naap history <span>${ms.length}</span></div><div class="list tl">${hist}</div>`
     : (os.length ? '' : `<div class="empty"><div class="big">🧵</div><h3>Abhi koi order nahi</h3><p>Upar <b>Naya order</b> dabaiye aur kapde jodiye.</p></div>`)}
+  <div class="sec">Purani copy ke page <span>${pages.length || ''}</span></div>
+  <div class="card">
+    <div class="thumbs">${pages.map(pg => `<div class="thumb"><img src="${photoURL(pg)}" alt="Copy ka page" data-view>
+      <button class="x" data-rmpg="${esc(pg.id)}" aria-label="Page hatao">${ICON.x}</button></div>`).join('')}
+      <label class="thumb add">${ICON.camera}<span>Page ki photo</span><input type="file" accept="image/*" id="pgpic" hidden></label></div>
+    <div class="small muted" style="margin-top:8px">Purani naap copy me is customer ka page ho to uski photo rakh lo. Ye photo <b>hamesha</b> rehti hai aur backup me jaati hai.</div>
+  </div>
   <button class="btn danger block" id="delc" style="margin-top:28px">Delete customer</button>
   </div>`;
+  $$('[data-view]').forEach(im => im.addEventListener('click', () => showPhoto(im.src)));
+  $('#pgpic').addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { await dbPut('pages', {id: uid(), customerId: c.id, blob: await compressImage(f, 1800, 0.8), createdAt: Date.now()}); askPersist(); toast('Page save ho gaya ✓'); route(); }
+    catch (err) { toast('Photo load nahi hui'); }
+  });
+  $$('[data-rmpg]').forEach(b => b.addEventListener('click', async () => {
+    if (!await ask('Ye page ki photo hata dein? Wapas nahi aayegi.', 'Hatao')) return;
+    await dbDel('pages', b.dataset.rmpg); toast('Page hata diya'); route();
+  }));
   $('#delc').addEventListener('click', async () => {
     if (!await ask(`${c.name}, unke ${os.length} order aur ${ms.length} naap delete karein? Ye wapas nahi aayega.`, 'Delete')) return;
     for (const m of ms) { await deletePhotosOf(m.id); await dbDel('measurements', m.id); }
-    for (const o of await P(store('orders').index('customerId').getAll(c.id))) await dbDel('orders', o.id);
+    for (const o of await P(store('orders').index('customerId').getAll(c.id))) {
+      for (const v of await voicesFor(o.id)) await dbDel('voices', v.id);
+      await dbDel('orders', o.id);
+    }
+    for (const pg of pages) await dbDel('pages', pg.id);
     await dbDel('customers', c.id);
     customers = customers.filter(x => x.id !== c.id);
     toast('Deleted');
@@ -465,14 +595,17 @@ function newDraft(m, from) {
   return {
     garment: src.garment || 'shirt', values, options: {...(src.options || {})}, extras: (src.extras || []).map(x => ({...x})),
     notes: m ? (m.notes || '') : '', date: m ? m.date : today(), photos: [], removed: [],
+    origGarment: m ? m.garment : null, origKeys: m ? Object.keys(m.values || {}) : [],
   };
 }
+// Garment's fields, plus any field this saved naap already has (so nothing is lost if a field was removed later)
+const fieldsFor = d => { const f = gOf(d.garment).f; return f.concat(d.garment === d.origGarment ? d.origKeys.filter(k => !f.includes(k)) : []); };
 function syncDraft(d) {
   $$('[data-f]').forEach(i => { d.values[i.dataset.f] = i.value; });
   $$('.extra').forEach((row, i) => { if (d.extras[i]) { d.extras[i].label = row.querySelector('.l').value; d.extras[i].value = row.querySelector('.v').value; } });
   const v = (id, k, o = d) => { const e = $(id); if (e) o[k] = e.value; };
   v('#notes', 'notes'); v('#date', 'date');
-  if (d.item) { v('#itag', 'tag', d.item); v('#icolor', 'color', d.item); v('#iqty', 'qty', d.item); v('#irate', 'rate', d.item); }
+  if (d.item) { v('#itag', 'tag', d.item); v('#icolor', 'color', d.item); v('#iqty', 'qty', d.item); v('#irate', 'rate', d.item); v('#ikrate', 'kRate', d.item); }
 }
 // ctx: {unit, lastOf(g), isNew, item:boolean, onGarment(g)}
 function renderEditor(d, ctx) {
@@ -487,10 +620,10 @@ function renderEditor(d, ctx) {
         ${last && ctx.isNew ? `<button class="btn sm ghost" id="copylast">${ICON.copy} Pichla naap bharo</button>` : ''}
       </div>
       ${d.prefilled ? `<div class="hint">Pichla naap (${esc(fmtDate(d.prefilled))}) bhar diya hai — badla ho to sudhar lijiye.</div>` : ''}
-      <div class="mgrid">${g.f.map(k => `
-        <label class="mf"><div class="ml">${esc(FIELDS[k][0])}${FIELDS[k][1] ? `<span>${esc(FIELDS[k][1])}</span>` : ''}</div>
+      <div class="mgrid">${fieldsFor(d).map(k => { const F = FIELDS[k] || [k, '']; return `
+        <label class="mf"><div class="ml">${esc(F[0])}${F[1] ? `<span>${esc(F[1])}</span>` : ''}</div>
           <input data-f="${k}" inputmode="decimal" enterkeyhint="next" autocomplete="off" value="${esc(d.values[k] || '')}">
-          <div class="last">${last && last.values && last.values[k] != null ? 'Pichla: ' + esc(fmtVal(last.values[k], last.unit)) : ''}</div></label>`).join('')}
+          <div class="last">${last && last.values && last.values[k] != null ? 'Pichla: ' + esc(fmtVal(last.values[k], last.unit)) : ''}</div></label>`; }).join('')}
       </div>
       <div style="margin-top:14px">${d.extras.map((x, i) => `
         <div class="extra"><input class="input l" placeholder="Naam (e.g. Belly)" value="${esc(x.label)}">
@@ -522,6 +655,15 @@ function renderEditor(d, ctx) {
         <div class="field" style="margin:0"><label for="irate">Rate ₹ (ek ka)</label><input class="input" id="irate" inputmode="numeric" value="${esc(d.item.rate)}" placeholder="0"></div>
       </div>
       <div class="amtline" id="iamt">${amt ? `Is kapde ka total: <b>${rs(amt)}</b>` : ''}</div>
+    </div>
+    <div class="card">
+      <div class="lbl">Karigar (kaun silega)</div>
+      ${(settings.karigars || []).length ? `<div class="chips wrap" style="margin-bottom:10px">
+        <button class="chip sm${!d.item.karigar ? ' on' : ''}" data-kg="">Khud / koi nahi</button>
+        ${settings.karigars.map(k => `<button class="chip sm${d.item.karigar === k.id ? ' on' : ''}" data-kg="${esc(k.id)}">${esc(k.name)}</button>`).join('')}</div>
+        ${d.item.karigar ? `<div class="field" style="margin:0"><label for="ikrate">Karigar ko ek ka ₹ (silai mazdoori)</label>
+          <input class="input" id="ikrate" inputmode="numeric" value="${esc(d.item.kRate)}" placeholder="0"></div>` : ''}`
+      : `<div class="small muted">Abhi koi karigar nahi jode. <a href="#/karigar" style="text-decoration:underline">Karigar jodo</a></div>`}
     </div>` : ''}
     <div class="card">
       <div class="field" ${d.item ? 'style="margin:0"' : ''}><label for="notes">Notes / Style</label>
@@ -561,6 +703,12 @@ function renderEditor(d, ctx) {
   $$('[data-view]').forEach(im => im.addEventListener('click', () => showPhoto(im.src)));
   $('#addx').addEventListener('click', () => { syncDraft(d); d.extras.push({label:'', value:''}); rerender(); const ls = $$('.extra .l'); ls[ls.length - 1].focus(); });
   $$('[data-rm]').forEach(b => b.addEventListener('click', () => { syncDraft(d); d.extras.splice(+b.dataset.rm, 1); rerender(); }));
+  $$('[data-kg]').forEach(b => b.addEventListener('click', () => {
+    syncDraft(d); d.item.karigar = b.dataset.kg;
+    const kr = settings.kRates || {};
+    if (d.item.karigar && !String(d.item.kRate || '').trim() && kr[d.garment] != null) d.item.kRate = String(kr[d.garment]);
+    rerender();
+  }));
   $$('[data-og]').forEach(b => b.addEventListener('click', () => {
     syncDraft(d); const grp = b.dataset.og;
     if (d.options[grp] === b.dataset.o) delete d.options[grp]; else d.options[grp] = b.dataset.o;
@@ -580,10 +728,11 @@ function editorShell(title, sub, backTo, saveText) {
 async function writeNaap(d, c, m, unit, extra = {}, allowEmpty = false) {
   syncDraft(d);
   const g = gOf(d.garment);
-  const bad = g.f.find(k => String(d.values[k] || '').trim() && num(d.values[k]) == null);
+  const keys = fieldsFor(d);
+  const bad = keys.find(k => String(d.values[k] || '').trim() && num(d.values[k]) == null);
   if (bad) { toast(`${fieldLabel(bad)}: sahi number likhiye`); $(`[data-f="${bad}"]`).focus(); return null; }
   const values = {};
-  for (const k of g.f) { const n = num(d.values[k]); if (n != null) values[k] = n; }
+  for (const k of keys) { const n = num(d.values[k]); if (n != null) values[k] = n; }
   const extras = d.extras.map(x => ({label:x.label.trim(), value:x.value.trim()})).filter(x => x.label || x.value);
   const notes = d.notes.trim();
   if (!allowEmpty && !Object.keys(values).length && !extras.length && !notes && !d.photos.length) { toast('Kam se kam ek naap likhiye'); return null; }
@@ -654,6 +803,7 @@ async function OrderView(oid, done) {
   const c = byId(o.customerId); if (!c) return go('/', true);
   const items = [];
   for (const it of o.items) items.push({it, m: await dbGet('measurements', it.measurementId), photos: await photosFor(it.measurementId)});
+  const voices = await voicesFor(o.id);
   if (!done()) return;
   const p = payInfo(o);
   const late = !o.pickedUp && o.delivery && o.delivery < today();
@@ -663,9 +813,23 @@ async function OrderView(oid, done) {
       <div class="mgrid two">
         <div class="field" style="margin:0"><label for="ono">Order / Bill no.</label><input class="input" id="ono" value="${esc(o.no)}" autocomplete="off"></div>
         <div class="field" style="margin:0"><label for="odel">Delivery (kab lene aayein)</label><input class="input" id="odel" type="date" value="${esc(o.delivery)}"></div>
+        <div class="field" style="margin:0"><label for="otrial">Trial / Fitting (optional)</label><input class="input" id="otrial" type="date" value="${esc(o.trial || '')}"></div>
       </div>
       <div style="margin-top:10px">${o.pickedUp ? `<span class="badge ok">Pickup ✓ ${esc(fmtDate(o.pickedUp))}</span>` : `<span class="badge ${late ? 'due' : 'wait'}">${late ? 'Late' : 'Pending'}</span>`}
         <span class="small muted">· Order date ${esc(fmtDate(o.date))}</span></div>
+    </div>
+    ${o.items.length && !o.pickedUp ? `<div class="card">
+      <div class="lbl">Kaam kahan tak pahuncha?</div>
+      <div class="stages">${STAGES.map(([k, t], i) => `<button class="stg${(o.stage || 'new') === k ? ' on' : ''}${STAGES.findIndex(s => s[0] === (o.stage || 'new')) > i ? ' past' : ''}" data-stage="${k}">${i + 1}. ${t}</button>`).join('')}</div>
+      ${o.stage === 'ready' ? `<a class="btn wa block" style="margin-top:12px" target="_blank" rel="noopener" href="${waLink(c, readyText(c, o))}">${ICON.wa} Customer ko "Ready" message bhejo</a>` : ''}
+    </div>` : ''}
+    <div class="card">
+      <div class="lbl">Silai ki baat (voice note)</div>
+      <div id="voices">${voices.map(v => `<div class="voice"><audio controls preload="metadata" src="${voiceURL(v)}"></audio>
+        <span class="small muted">${esc(fmtDate(dayOf(v.createdAt)))}</span>
+        <button class="mini" data-rmv="${esc(v.id)}" aria-label="Voice hatao">${ICON.x}</button></div>`).join('')}</div>
+      <button class="btn ghost block" id="rec" style="margin-top:${voices.length ? 10 : 0}px">🎤 Bolkar record karo</button>
+      <div class="small muted" style="margin-top:6px">Voice note ${PHOTO_DAYS} din baad apne aap hat jaata hai.</div>
     </div>
     <div class="sec">Kapde <span>${o.items.length}</span></div>
     ${items.map(({it, m, photos}, i) => `
@@ -674,6 +838,7 @@ async function OrderView(oid, done) {
         <div class="grow">
           <div class="ihead"><b>${i + 1}. ${esc(gOf(it.garment).n)}${it.qty > 1 ? ' × ' + it.qty : ''}</b><span>${it.rate != null ? rs(itemAmt(it)) : ''}</span></div>
           <div class="imeta">${[it.tag ? 'Tag ' + esc(it.tag) : '', it.color ? esc(it.color) : ''].filter(Boolean).join(' · ') || '<span class="muted">Tag / rang nahi likha</span>'}</div>
+          ${it.karigar ? `<div class="imeta">👷 ${esc(karigarName(it.karigar))}${it.kRate != null ? ' · ' + rs(it.kRate * (it.qty || 1)) : ''}</div>` : ''}
           <div class="imeta muted">${esc(naapSummary(m, 5) || 'Naap nahi likha')}</div>
         </div></a>`).join('')}
     <div class="card">
@@ -711,6 +876,23 @@ async function OrderView(oid, done) {
     await saveOrder(o); toast('Saved ✓'); $('.top h1').textContent = 'Order #' + o.no;
   });
   $('#odel').addEventListener('change', async e => { o.delivery = e.target.value; await saveOrder(o); toast('Delivery date saved ✓'); });
+  $('#otrial').addEventListener('change', async e => { o.trial = e.target.value; await saveOrder(o); toast('Trial date saved ✓'); });
+  $$('[data-stage]').forEach(b => b.addEventListener('click', async () => {
+    const st = b.dataset.stage; if ((o.stage || 'new') === st) return;
+    o.stage = st; if (st === 'ready') o.readyAt = today(); await saveOrder(o);
+    if (st !== 'ready') return reload(`${stageName(o)} ✓`);
+    route();
+    if (await ask(`Order #${o.no} ready ✓. ${c.name} ko WhatsApp par bata dein?`, 'WhatsApp karo', false)) window.open(waLink(c, readyText(c, o)), '_blank');
+  }));
+  $$('[data-rmv]').forEach(b => b.addEventListener('click', async () => {
+    if (!await ask('Ye voice note hata dein?', 'Hatao')) return;
+    await dbDel('voices', b.dataset.rmv); reload('Voice note hata diya');
+  }));
+  $('#rec').addEventListener('click', async () => {
+    const v = await recordVoice(); if (!v) return;
+    await dbPut('voices', {id: uid(), orderId: o.id, customerId: c.id, blob: v, mime: v.type, createdAt: Date.now()});
+    reload('Voice note save ho gaya ✓');
+  });
   $$('[data-view]').forEach(im => im.addEventListener('click', () => showPhoto(im.src)));
   const reload = msg => { toast(msg); route(); };
   const pb = $('#paybtn');
@@ -758,6 +940,7 @@ async function OrderView(oid, done) {
   $('#delo').addEventListener('click', async () => {
     if (!await ask(`Order #${o.no} aur iske ${o.items.length} kapdon ka naap delete karein? Ye wapas nahi aayega.`, 'Delete')) return;
     for (const it of o.items) { await deletePhotosOf(it.measurementId); await dbDel('measurements', it.measurementId); }
+    for (const v of voices) await dbDel('voices', v.id);
     await dbDel('orders', o.id); await touchCustomer(c.id);
     toast('Order deleted'); go('/c/' + c.id, true);
   });
@@ -781,8 +964,9 @@ async function ItemForm(oid, iid, q, done) {
     d.prefilled = last ? last.date : null;
     if (d.item && !d.item.rateTouched) d.item.rate = settings.rates && settings.rates[g] != null ? String(settings.rates[g]) : '';
   };
-  d.item = it ? {qty: String(it.qty || 1), rate: it.rate != null ? String(it.rate) : '', color: it.color || '', tag: it.tag || ''}
-    : {qty: '1', rate: '', color: '', tag: ''};
+  d.item = it ? {qty: String(it.qty || 1), rate: it.rate != null ? String(it.rate) : '', color: it.color || '', tag: it.tag || '',
+      karigar: it.karigar || '', kRate: it.kRate != null ? String(it.kRate) : ''}
+    : {qty: '1', rate: '', color: '', tag: '', karigar: '', kRate: ''};
   if (it) d.garment = it.garment; else fill(q.get('g') || 'shirt');
   const unit = m ? (m.unit || 'in') : settings.unit;
   const ctx = {unit, isNew: !it, lastOf};
@@ -811,12 +995,16 @@ async function ItemForm(oid, iid, q, done) {
     syncDraft(d);
     const qty = Math.max(1, int(d.item.qty) || 1), rate = int(d.item.rate);
     const rec = await writeNaap(d, c, m, unit, {orderId: o.id, date: m ? m.date : o.date}, true); if (!rec) return;
-    const item = {id: it ? it.id : uid(), measurementId: rec.id, garment: d.garment, qty, rate, color: d.item.color.trim(), tag: d.item.tag.trim()};
+    const kRate = d.item.karigar ? int(d.item.kRate) : null;
+    const item = {id: it ? it.id : uid(), measurementId: rec.id, garment: d.garment, qty, rate, color: d.item.color.trim(), tag: d.item.tag.trim(),
+      karigar: d.item.karigar || '', kRate};
+    if (kRate != null) settings.kRates = {...(settings.kRates || {}), [d.garment]: kRate};
     const fresh = await dbGet('orders', o.id) || o;
     const i = fresh.items.findIndex(x => x.id === item.id);
     if (i >= 0) fresh.items[i] = item; else fresh.items.push(item);
     await saveOrder(fresh);
-    if (rate != null) { settings.rates = {...(settings.rates || {}), [d.garment]: rate}; await saveSettings(); }
+    if (rate != null) settings.rates = {...(settings.rates || {}), [d.garment]: rate};
+    await saveSettings();
     toast(it ? 'Saved ✓' : `${gOf(d.garment).n} order me jud gaya ✓`);
     back('/o/' + o.id);
   });
@@ -917,6 +1105,7 @@ function orderText(c, o, items) {
   L.push(`*Order #${o.no}* – ${fmtDate(o.date)}`, `${c.name} (${fmtMobile(c.mobile)})`);
   if (o.pickedUp) L.push('Pickup ho gaya: ' + fmtDate(o.pickedUp));
   else if (o.delivery) L.push(`Delivery (lene aayein): *${fmtDate(o.delivery)}*`);
+  if (!o.pickedUp && o.trial) L.push(`Trial / Fitting: *${fmtDate(o.trial)}*`);
   items.forEach(({it, m}, i) => {
     L.push('', `*${i + 1}. ${gOf(it.garment).n}${it.qty > 1 ? ' × ' + it.qty : ''}*${it.rate != null ? ' — ' + rs(itemAmt(it)) : ''}`);
     if (it.tag) L.push('Tag: ' + it.tag);
@@ -967,7 +1156,7 @@ async function makeOrderSlip(c, o, items) {
   y += 84;
   const box = (bx, by, bw, label, val, bg, fg) => {
     x.fillStyle = bg || '#f6ecd9'; rrect(x, bx, by, bw, 116, 20); x.fill();
-    x.fillStyle = fg || '#8a6524'; x.font = `600 25px ${F}`; x.fillText(label, bx + 24, by + 42);
+    x.fillStyle = fg || '#8a6524'; x.font = `600 25px ${F}`; x.fillText(fitText(x, label, bw - 48), bx + 24, by + 42);
     x.fillStyle = fg || '#18181f'; x.font = `800 38px ${F}`; x.fillText(fitText(x, val, bw - 48), bx + 24, by + 92);
   };
   const boxes = list => {
@@ -977,6 +1166,7 @@ async function makeOrderSlip(c, o, items) {
     y += 136;
   };
   boxes([o.pickedUp ? ['Pickup ho gaya', fmtDate(o.pickedUp), '#e3f4eb', '#1f8a5b'] : ['Delivery (lene aayein)', o.delivery ? fmtDate(o.delivery) : '—'],
+    ...(!o.pickedUp && o.trial ? [['Trial / Fitting', fmtDate(o.trial)]] : []),
     ['Kapde', String(o.items.reduce((s, it) => s + (it.qty || 1), 0))]]);
   // Items
   for (let i = 0; i < items.length; i++) {
@@ -1051,6 +1241,253 @@ function showSlip(file, c) {
   document.body.appendChild(d);
 }
 
+// ---------- Small form dialog ----------
+// fields: [{id, label, value, type, mode, placeholder, chips:[...]}] → resolves {id:value} or null
+function formDialog(title, fields, okText = 'Save', check) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'dlg';
+    d.innerHTML = `<div class="dlg-box fade"><p>${esc(title)}</p>${fields.map(f => `
+      <div class="field"><label for="fd_${f.id}">${esc(f.label)}</label>
+        <input class="input" id="fd_${f.id}" type="${f.type || 'text'}" ${f.mode ? `inputmode="${f.mode}"` : ''} value="${esc(f.value ?? '')}" placeholder="${esc(f.placeholder || '')}" autocomplete="off">
+        ${f.chips ? `<div class="chips wrap" style="margin-top:8px">${f.chips.map(c => `<button class="chip sm" data-fill="${f.id}" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}</div>`).join('')}
+      <div class="err" id="fderr"></div>
+      <div class="btn-row" style="margin:14px 0 0"><button class="btn ghost" data-a="0">Cancel</button><button class="btn primary" data-a="1">${esc(okText)}</button></div></div>`;
+    d.addEventListener('click', e => {
+      const ch = e.target.closest('[data-fill]'); if (ch) { d.querySelector('#fd_' + ch.dataset.fill).value = ch.dataset.v; return; }
+      const b = e.target.closest('[data-a]');
+      if (e.target === d || (b && b.dataset.a === '0')) { d.remove(); return res(null); }
+      if (b) {
+        const out = Object.fromEntries(fields.map(f => [f.id, d.querySelector('#fd_' + f.id).value.trim()]));
+        const err = check ? check(out) : '';
+        if (err) { d.querySelector('#fderr').textContent = err; return; }
+        d.remove(); res(out);
+      }
+    });
+    document.body.appendChild(d); setTimeout(() => { const i = d.querySelector('input'); if (i) i.focus(); }, 50);
+  });
+}
+
+// ---------- Karigar (workers) ----------
+// Kaam pura (order Ready ya Delivered) hone par karigar ki mazdoori judti hai. Payments 'ledger' me (kind 'kpay').
+async function karigarBook() {
+  const orders = await allOrders(), ledger = await dbAll('ledger');
+  const book = {};
+  for (const k of settings.karigars || []) book[k.id] = {k, done: [], running: [], earned: 0, paid: 0, pays: []};
+  for (const {o, c} of orders) for (const it of o.items) {
+    const b = book[it.karigar]; if (!b) continue;
+    const amt = (it.kRate || 0) * (it.qty || 1), row = {o, c, it, amt};
+    if (o.pickedUp || o.stage === 'ready') { b.done.push(row); b.earned += amt; } else b.running.push(row);
+  }
+  for (const l of ledger) if (l.kind === 'kpay' && book[l.karigarId]) { book[l.karigarId].paid += +l.amount || 0; book[l.karigarId].pays.push(l); }
+  for (const b of Object.values(book)) { b.due = b.earned - b.paid; b.pays.sort((a, z) => z.at - a.at); }
+  return book;
+}
+async function Karigars(done) {
+  const book = await karigarBook();
+  if (!done()) return;
+  const list = Object.values(book);
+  app.innerHTML = header('Karigar', `${list.length} karigar`, '/') + `
+  <div class="fade">
+    ${list.length ? `<div class="list" style="margin-top:14px">${list.map(b => `
+      <a class="row" href="#/karigar/${esc(b.k.id)}">${avatar({name: b.k.name, mobile: b.k.mobile || ''})}
+        <div class="main"><div class="title">${esc(b.k.name)}</div>
+          <div class="meta">${b.running.length} kaam chal raha · ${b.done.length} pura</div></div>
+        <div class="end">${b.due > 0 ? `<b style="color:var(--red)">${rs(b.due)}</b><br>dene hain` : b.due < 0 ? `${rs(-b.due)}<br>advance diya` : 'Hisaab saaf'}</div>${ICON.chev}</a>`).join('')}</div>`
+    : `<div class="empty"><div class="big">👷</div><h3>Abhi koi karigar nahi</h3><p>Karigar jodo, phir order me har kapde par chuno ki kaun silega aur use kitna dena hai.</p></div>`}
+    <button class="btn gold block" id="addk">${ICON.plus} Karigar jodo</button>
+    <p class="small muted" style="margin:14px 20px">Mazdoori tab judti hai jab order <b>Ready</b> ya <b>Delivered</b> ho jaye.</p>
+  </div>`;
+  $('#addk').addEventListener('click', async () => {
+    const r = await formDialog('Naya karigar', [{id: 'name', label: 'Naam', placeholder: 'e.g. Salim bhai'}, {id: 'mobile', label: 'Mobile (optional)', type: 'tel', mode: 'numeric'}],
+      'Jodo', v => v.name ? '' : 'Naam likhiye');
+    if (!r) return;
+    settings.karigars = [...(settings.karigars || []), {id: uid(), name: r.name, mobile: r.mobile.replace(/\D/g, '').slice(-10)}];
+    await saveSettings(); toast('Karigar jud gaya ✓'); route();
+  });
+}
+async function KarigarView(id, done) {
+  const book = await karigarBook();
+  if (!done()) return;
+  const b = book[id]; if (!b) return go('/karigar', true);
+  const k = b.k;
+  const workRow = ({o, c, it, amt}) => `<a class="row" href="#/o/${o.id}"><div class="dot">#${esc(o.no || '')}</div>
+    <div class="main"><div class="title">${esc(gOf(it.garment).n)}${it.qty > 1 ? ' × ' + it.qty : ''} <span class="muted small">· ${esc(c.name)}</span></div>
+      <div class="meta">${esc(stageName(o))}${it.tag ? ' · Tag ' + esc(it.tag) : ''}${o.delivery && !o.pickedUp ? ' · Delivery ' + esc(fmtDate(o.delivery)) : ''}</div></div>
+    <div class="end">${it.kRate != null ? rs(amt) : '—'}</div>${ICON.chev}</a>`;
+  app.innerHTML = header(k.name, k.mobile ? fmtMobile(k.mobile) : 'Karigar', '/karigar', `<button class="icon-btn" id="editk" aria-label="Edit">${ICON.edit}</button>`) + `
+  <div class="fade">
+    <div class="stat"><div><b>${rs(b.earned)}</b><span class="small muted">Kaam pura</span></div>
+      <div><b>${rs(b.paid)}</b><span class="small muted">Diya</span></div>
+      <div><b style="color:${b.due > 0 ? 'var(--red)' : 'var(--green)'}">${rs(Math.abs(b.due))}</b><span class="small muted">${b.due >= 0 ? 'Dena baaki' : 'Advance diya'}</span></div></div>
+    <div class="btn-row"><button class="btn gold" id="kpay">₹ Payment do</button>
+      ${k.mobile ? `<a class="btn ghost" href="tel:+91${k.mobile}">${ICON.phone} Call</a>` : ''}</div>
+    ${b.running.length ? `<div class="sec">Kaam chal raha <span>${b.running.length}</span></div><div class="list">${b.running.map(workRow).join('')}</div>` : ''}
+    ${b.done.length ? `<div class="sec">Kaam pura <span>${b.done.length}</span></div><div class="list">${b.done.map(workRow).join('')}</div>` : ''}
+    ${!b.running.length && !b.done.length ? `<div class="empty"><p>Abhi koi kaam nahi diya. Order me kapda kholkar <b>Karigar</b> chuno.</p></div>` : ''}
+    ${b.pays.length ? `<div class="sec">Payments</div><div class="card"><table class="mtable">${b.pays.map(x => `<tr><td>${esc(fmtDate(x.date))}${x.note ? ` <span class="h">${esc(x.note)}</span>` : ''}</td>
+      <td class="v pay">${rs(x.amount)}<button class="mini" data-rmk="${esc(x.id)}" aria-label="Payment hatao">${ICON.x}</button></td></tr>`).join('')}</table></div>` : ''}
+    <button class="btn danger block" id="delk" style="margin-top:24px">Karigar hatao</button>
+  </div>`;
+  $('#kpay').addEventListener('click', async () => {
+    const v = await payDialog(Math.max(0, b.due), `${k.name} ko payment`); if (v == null) return;
+    await dbPut('ledger', {id: uid(), kind: 'kpay', karigarId: k.id, amount: v, date: today(), at: Date.now(), note: ''});
+    toast(`${rs(v)} diya ✓`); route();
+  });
+  $$('[data-rmk]').forEach(x => x.addEventListener('click', async () => {
+    if (!await ask('Ye payment hata dein?', 'Hatao')) return;
+    await dbDel('ledger', x.dataset.rmk); toast('Payment hata di'); route();
+  }));
+  $('#editk').addEventListener('click', async () => {
+    const r = await formDialog('Karigar edit', [{id: 'name', label: 'Naam', value: k.name}, {id: 'mobile', label: 'Mobile (optional)', type: 'tel', mode: 'numeric', value: k.mobile || ''}],
+      'Save', v => v.name ? '' : 'Naam likhiye');
+    if (!r) return;
+    k.name = r.name; k.mobile = r.mobile.replace(/\D/g, '').slice(-10);
+    await saveSettings(); toast('Saved ✓'); route();
+  });
+  $('#delk').addEventListener('click', async () => {
+    if (!await ask(`${k.name} ko list se hata dein? Purane orders me unka naam "Karigar" dikhega aur unki payments hat jayengi.`, 'Hatao')) return;
+    settings.karigars = settings.karigars.filter(x => x.id !== k.id); await saveSettings();
+    for (const x of b.pays) await dbDel('ledger', x.id);
+    toast('Karigar hata diya'); go('/karigar', true);
+  });
+}
+
+// ---------- Hisaab: aamdani, kharcha, bachat (per month) ----------
+const monthName = ym => new Date(ym + '-01T12:00').toLocaleDateString('en-IN', {month: 'long', year: 'numeric'});
+const shiftMonth = (ym, n) => { const d = new Date(ym + '-01T12:00'); d.setMonth(d.getMonth() + n); return dayOf(d.getTime()).slice(0, 7); };
+async function Report(q, done) {
+  const cur = today().slice(0, 7);
+  const ym = /^\d{4}-\d{2}$/.test(q.get('m') || '') ? q.get('m') : cur;
+  const orders = await allOrders(), ledger = await dbAll('ledger');
+  if (!done()) return;
+  let income = 0, todayIn = 0, nOrders = 0, nKapde = 0, nDone = 0, dueAll = 0;
+  const byDay = {};
+  for (const {o} of orders) {
+    for (const p of o.payments) {
+      if ((p.date || '').startsWith(ym)) { income += +p.amount || 0; byDay[p.date] = (byDay[p.date] || 0) + (+p.amount || 0); }
+      if (p.date === today()) todayIn += +p.amount || 0;
+    }
+    if ((o.date || '').startsWith(ym)) { nOrders++; nKapde += o.items.reduce((s, it) => s + (it.qty || 1), 0); }
+    if ((o.pickedUp || '').startsWith(ym)) nDone++;
+    dueAll += payInfo(o).due;
+  }
+  const inMonth = ledger.filter(l => (l.date || '').startsWith(ym)).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
+  const exp = inMonth.filter(l => l.kind === 'expense'), kp = inMonth.filter(l => l.kind === 'kpay');
+  const expSum = exp.reduce((s, l) => s + (+l.amount || 0), 0), kpSum = kp.reduce((s, l) => s + (+l.amount || 0), 0);
+  const net = income - expSum - kpSum;
+  const days = Object.entries(byDay).sort((a, b) => b[0].localeCompare(a[0]));
+  app.innerHTML = header('Hisaab', 'Kamai aur kharcha', '/') + `
+  <div class="fade">
+    <div class="monthbar"><button class="icon-btn dark" data-m="${shiftMonth(ym, -1)}" aria-label="Pichla mahina">${ICON.back}</button>
+      <b>${esc(monthName(ym))}</b>
+      <button class="icon-btn dark flip" data-m="${shiftMonth(ym, 1)}" aria-label="Agla mahina" ${ym >= cur ? 'disabled' : ''}>${ICON.back}</button></div>
+    ${ym === cur ? `<div class="banner">💰 <div>Aaj aaye: <b>${rs(todayIn)}</b></div></div>` : ''}
+    <div class="card">
+      <table class="mtable">
+        <tr><td>Aamdani <span class="h">customers se mile</span></td><td class="v green">${rs(income)}</td></tr>
+        <tr><td>Kharcha</td><td class="v red">− ${rs(expSum)}</td></tr>
+        <tr><td>Karigar ko diya</td><td class="v red">− ${rs(kpSum)}</td></tr>
+        <tr class="bal"><td><b>Bachat</b></td><td class="v ${net >= 0 ? 'green' : 'red'}">${net < 0 ? '− ' : ''}${rs(Math.abs(net))}</td></tr>
+      </table>
+    </div>
+    <div class="stat"><div><b>${nOrders}</b><span class="small muted">Naye order</span></div>
+      <div><b>${nKapde}</b><span class="small muted">Kapde</span></div>
+      <div><b>${nDone}</b><span class="small muted">Delivered</span></div></div>
+    <a class="banner" href="#/orders?f=due">🧾 <div>Customers ke paise baaki (sab): <b>${rs(dueAll)}</b></div><span class="btn sm gold">Dekho</span></a>
+    <div class="sec">Kharcha <span>${exp.length || ''}</span></div>
+    <div class="card">
+      ${exp.length ? `<table class="mtable">${exp.map(l => `<tr><td>${esc(l.note || 'Kharcha')} <span class="h">${esc(fmtDate(l.date))}</span></td>
+        <td class="v pay">${rs(l.amount)}<button class="mini" data-rmx="${esc(l.id)}" aria-label="Kharcha hatao">${ICON.x}</button></td></tr>`).join('')}</table>` : '<p class="small muted" style="margin:0 0 4px">Is mahine koi kharcha nahi likha.</p>'}
+      <button class="btn ghost block" id="addx" style="margin-top:10px">${ICON.plus} Kharcha likho</button>
+    </div>
+    ${kp.length ? `<div class="sec">Karigar ko diya</div><div class="card"><table class="mtable">${kp.map(l => `<tr><td>${esc(karigarName(l.karigarId))} <span class="h">${esc(fmtDate(l.date))}</span></td><td class="v pay">${rs(l.amount)}</td></tr>`).join('')}</table></div>` : ''}
+    ${days.length ? `<div class="sec">Roz ki aamdani</div><div class="card"><table class="mtable">${days.map(([dt, v]) => `<tr><td>${esc(fmtDate(dt))}</td><td class="v">${rs(v)}</td></tr>`).join('')}</table></div>` : ''}
+  </div>`;
+  $$('[data-m]').forEach(b => b.addEventListener('click', () => go('/report?m=' + b.dataset.m, true)));
+  $('#addx').addEventListener('click', async () => {
+    const def = ym === cur ? today() : ym + '-01';
+    const r = await formDialog('Kharcha likho', [
+      {id: 'amount', label: 'Kitna ₹', mode: 'numeric', placeholder: 'e.g. 250'},
+      {id: 'note', label: 'Kis cheez ka', placeholder: 'e.g. Dhaga', chips: ['Dhaga', 'Button', 'Kiraya', 'Bijli', 'Machine', 'Chai-pani', 'Other']},
+      {id: 'date', label: 'Date', type: 'date', value: def}], 'Save', v => int(v.amount) ? '' : 'Sahi amount likhiye');
+    if (!r) return;
+    await dbPut('ledger', {id: uid(), kind: 'expense', amount: int(r.amount), note: r.note, date: r.date || today(), at: Date.now()});
+    toast('Kharcha save ✓'); route();
+  });
+  $$('[data-rmx]').forEach(b => b.addEventListener('click', async () => {
+    if (!await ask('Ye kharcha hata dein?', 'Hatao')) return;
+    await dbDel('ledger', b.dataset.rmx); toast('Hata diya'); route();
+  }));
+}
+
+// ---------- Apna kapda / naap ke field ----------
+async function GarmentEdit(k, done) {
+  const g = k ? G[k] : null;
+  if (k && !g) return go('/settings', true);
+  const base = g && !g.custom ? BASE_GARMENTS.find(x => x.k === g.k) : null;
+  let sel = g ? [...g.f] : ['length', 'chest', 'waist', 'shoulder'];
+  let name = g ? g.n : '';
+  const draw = () => {
+    const rest = Object.keys(FIELDS).filter(f => !sel.includes(f));
+    app.innerHTML = header(g ? g.n : 'Apna kapda', g ? 'Naap ke field chuno' : 'Naya kapda banao', '/settings') + `
+    <div class="fade">
+      <div class="card">
+        <div class="field"><label for="gname">Kapde ka naam</label>
+          <input class="input" id="gname" value="${esc(name)}" placeholder="e.g. Pathani suit" ${base ? 'disabled' : ''} autocomplete="off"></div>
+        <div class="lbl">Ye naap lenge (${sel.length}) — hatane ke liye dabao</div>
+        <div class="chips wrap" style="margin-bottom:14px">${sel.map(f => `<button class="chip sm on" data-tf="${esc(f)}">✓ ${esc(fieldLabel(f))}</button>`).join('') || '<span class="small muted">Koi field nahi</span>'}</div>
+        <div class="lbl">Aur field — jodne ke liye dabao</div>
+        <div class="chips wrap">${rest.map(f => `<button class="chip sm" data-tf="${esc(f)}">+ ${esc(fieldLabel(f))}</button>`).join('')}</div>
+      </div>
+      <div class="card">
+        <div class="lbl">Naya naap field banao</div>
+        <div class="extra" style="grid-template-columns:1fr auto"><input class="input" id="nf" placeholder="e.g. Pet (Belly)" autocomplete="off"><button class="btn sm primary" id="nfadd">Jodo</button></div>
+      </div>
+      <div class="btn-row"><button class="btn primary" id="gsave">Save</button></div>
+      ${base ? `<button class="btn ghost block" id="greset">Default field wapas lao</button>` : ''}
+      ${g && g.custom ? `<button class="btn danger block" id="gdel" style="margin-top:20px">Ye kapda hatao</button>` : ''}
+      <p class="small muted" style="margin:14px 20px">Purane naap me jo number likhe hain wo kabhi nahi hat-te, field hatane par bhi.</p>
+    </div>`;
+    $('#gname').addEventListener('input', e => { name = e.target.value; });
+    $$('[data-tf]').forEach(b => b.addEventListener('click', () => {
+      const f = b.dataset.tf; sel = sel.includes(f) ? sel.filter(x => x !== f) : [...sel, f]; draw();
+    }));
+    $('#nfadd').addEventListener('click', () => {
+      const label = $('#nf').value.trim(); if (!label) return toast('Field ka naam likhiye');
+      const ex = Object.keys(FIELDS).find(f => fieldLabel(f).toLowerCase() === label.toLowerCase());
+      const key = ex || 'x' + uid();
+      if (!ex) { settings.customF = {...(settings.customF || {}), [key]: [label, '']}; FIELDS[key] = [label, '']; }
+      if (!sel.includes(key)) sel.push(key);
+      draw();
+    });
+    $('#gsave').addEventListener('click', async () => {
+      if (!sel.length) return toast('Kam se kam ek field chuno');
+      if (base) {
+        const same = sel.join() === base.f.join();
+        settings.gFields = {...(settings.gFields || {})};
+        if (same) delete settings.gFields[base.k]; else settings.gFields[base.k] = sel;
+      } else {
+        const n = name.trim(); if (!n) return toast('Kapde ka naam likhiye');
+        const list = [...(settings.customG || [])];
+        const i = g ? list.findIndex(x => x.k === g.k) : -1;
+        const rec = {k: g ? g.k : 'c' + uid(), n, f: sel};   // saving also un-hides
+        if (i >= 0) list[i] = rec; else list.push(rec);
+        settings.customG = list;
+      }
+      await saveSettings(); applyCustom(); toast('Saved ✓'); back('/settings');
+    });
+    const rs_ = $('#greset');
+    if (rs_) rs_.addEventListener('click', () => { sel = [...base.f]; draw(); });
+    const gd = $('#gdel');
+    if (gd) gd.addEventListener('click', async () => {
+      if (!await ask(`"${g.n}" ko list se hata dein? Purane naap bane rahenge.`, 'Hatao')) return;
+      settings.customG = (settings.customG || []).map(x => x.k === g.k ? {...x, hidden: true} : x);
+      await saveSettings(); applyCustom(); toast('Hata diya'); back('/settings');
+    });
+  };
+  draw();
+}
+
 // ---------- Settings, backup, restore ----------
 async function Settings(done) {
   const ms = await dbAll('measurements');
@@ -1070,6 +1507,13 @@ async function Settings(done) {
       <div class="lbl">Naap ki unit (naye naap ke liye)</div>
       <div class="chips wrap"><button class="chip${settings.unit !== 'cm' ? ' on' : ''}" data-u="in">Inch</button><button class="chip${settings.unit === 'cm' ? ' on' : ''}" data-u="cm">cm</button></div>
     </div>
+    <div class="sec">Kapde aur naap ke field</div>
+    <div class="card">
+      <p class="small muted" style="margin:0 0 10px">Kisi kapde ke naap ke field badalne ke liye us par dabao.</p>
+      <div class="chips wrap" style="margin-bottom:12px">${GARMENTS.map(g => `<a class="chip sm${g.custom ? ' on' : ''}" href="#/settings/garment/${esc(g.k)}">${esc(g.n)}</a>`).join('')}</div>
+      <a class="btn ghost block" href="#/settings/garment">${ICON.plus} Apna kapda banao</a>
+    </div>
+    <div class="btn-row"><a class="btn ghost" href="#/karigar">👷 Karigar</a><a class="btn ghost" href="#/report">📊 Hisaab</a></div>
     <div class="sec">PIN lock</div>
     <div class="card">
       ${hasPin() ? `
@@ -1124,10 +1568,13 @@ async function backupFile() {
   await cleanupPhotos();   // expired photos never go into a backup
   const photos = [];
   for (const p of await dbAll('photos')) photos.push({id:p.id, measurementId:p.measurementId, customerId:p.customerId, createdAt:p.createdAt, data: await blobToDataURL(p.blob)});
+  const voices = [], pages = [];
+  for (const v of await dbAll('voices')) voices.push({id:v.id, orderId:v.orderId, customerId:v.customerId, createdAt:v.createdAt, data: await blobToDataURL(v.blob)});
+  for (const p of await dbAll('pages')) pages.push({id:p.id, customerId:p.customerId, createdAt:p.createdAt, data: await blobToDataURL(p.blob)});
   const {pin, ...safeSettings} = settings;   // PIN never leaves the phone
-  const data = {app:'naapbook', version:3, exportedAt:new Date().toISOString(), settings: safeSettings,
+  const data = {app:'naapbook', version:4, exportedAt:new Date().toISOString(), settings: safeSettings,
     customers: customers.map(({nameLower, ...c}) => c), measurements: await dbAll('measurements'),
-    orders: (await dbAll('orders')).filter(o => o.items.length), photos};
+    orders: (await dbAll('orders')).filter(o => o.items.length), photos, ledger: await dbAll('ledger'), voices, pages};
   return new File([JSON.stringify(data)], `naapbook-backup-${today()}.json`, {type:'application/json'});
 }
 async function doBackup(share) {
@@ -1191,10 +1638,36 @@ async function doRestore(file) {
       addP++;
     } catch (e) {}
   }
+  // v4 data: kharcha/karigar payments, voice notes, notebook pages
+  const haveLedger = new Set((await dbAll('ledger')).map(x => x.id));
+  for (const l of (Array.isArray(data.ledger) ? data.ledger : [])) {
+    if (!l || !l.id || haveLedger.has(l.id) || !(+l.amount > 0) || !['expense', 'kpay'].includes(l.kind)) continue;
+    await dbPut('ledger', {...l});
+  }
+  const haveOrd = new Set((await dbAll('orders')).map(x => x.id)), haveVoice = new Set((await dbAll('voices')).map(x => x.id));
+  const okData = (s, pre) => typeof s === 'string' && s.startsWith(pre);
+  for (const v of (Array.isArray(data.voices) ? data.voices : [])) {
+    if (!v || !v.id || haveVoice.has(v.id) || !haveOrd.has(v.orderId) || !(v.createdAt > cut) || !okData(v.data, 'data:audio/')) continue;
+    try { const blob = await (await fetch(v.data)).blob(); await dbPut('voices', {id:v.id, orderId:v.orderId, customerId:remap[v.customerId] || v.customerId, createdAt:v.createdAt, blob, mime:blob.type}); } catch (e) {}
+  }
+  const havePage = new Set((await dbAll('pages')).map(x => x.id));
+  for (const pg of (Array.isArray(data.pages) ? data.pages : [])) {
+    const cid = pg && (remap[pg.customerId] || pg.customerId);
+    if (!pg || !pg.id || havePage.has(pg.id) || !byId(cid) || !okData(pg.data, 'data:image/')) continue;
+    try { await dbPut('pages', {id:pg.id, customerId:cid, createdAt:pg.createdAt || Date.now(), blob: await (await fetch(pg.data)).blob()}); addP++; } catch (e) {}
+  }
   if (data.settings) {
-    if (!settings.shop && data.settings.shop) settings.shop = data.settings.shop;
-    settings.nextNo = Math.max(settings.nextNo || 1, data.settings.nextNo || 1);
-    await saveSettings();
+    const ds = data.settings;
+    if (!settings.shop && ds.shop) settings.shop = ds.shop;
+    if (!settings.shopMobile && ds.shopMobile) settings.shopMobile = ds.shopMobile;
+    settings.nextNo = Math.max(settings.nextNo || 1, ds.nextNo || 1);
+    const fill = (a, b) => ({...(b && typeof b === 'object' ? b : {}), ...(a || {})});   // this phone wins
+    settings.rates = fill(settings.rates, ds.rates); settings.kRates = fill(settings.kRates, ds.kRates);
+    settings.customF = fill(settings.customF, ds.customF); settings.gFields = fill(settings.gFields, ds.gFields);
+    const union = (a, b, key) => { const out = [...(a || [])]; for (const x of (Array.isArray(b) ? b : [])) if (x && x[key] && !out.some(y => y[key] === x[key])) out.push(x); return out; };
+    settings.karigars = union(settings.karigars, ds.karigars, 'id');
+    settings.customG = union(settings.customG, ds.customG, 'k');
+    await saveSettings(); applyCustom();
   }
   await migrate();
   askPersist();
@@ -1333,6 +1806,7 @@ function makeAppleIcon() {
   try {
     await openDB();
     const s = await dbGet('meta', 'settings'); if (s) { const {k, ...rest} = s; settings = {...settings, ...rest}; }
+    applyCustom();
     customers = (await dbAll('customers')).map(c => ({...c, nameLower:(c.name || '').toLowerCase()}));
     await migrate();
     if (hasPin()) await lockNow();

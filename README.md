@@ -10,6 +10,16 @@ order shows Total → **Advance lo** → set Delivery date → **Slip banao & Wh
 later **Payment lo** / **Pickup ho gaya**.
 
 ## Features
+- **Kaam ki stage** per order: Naya → Cutting → Silai → Ready. On Ready, one tap opens WhatsApp with a
+  "kapde taiyaar hain, baaki ₹X" message (you press Send).
+- **Home list**: late, aaj, kal ki delivery and aaj/kal ka trial. **Trial / fitting date** per order (on slip too).
+- **Ladies kapde**: Blouse, Suit/Kameez, Salwar/Bottom, Lehenga, Gown/Frock.
+- **Apna kapda / field** (Settings → Kapde aur naap): change any garment's fields, add new fields, make new garments.
+- **Karigar**: assign each kapda to a karigar with mazdoori per piece; earned once the order is Ready/Delivered;
+  record payments; see baaki.
+- **Hisaab** (per month): aamdani from customers, kharcha, karigar payments, bachat, roz ki aamdani.
+- **Voice note** per order (silai ki baat), deleted after 30 days like cloth photos.
+- **Purani copy ke page**: photos of old notebook pages per customer, kept forever and backed up.
 - **PIN lock** (Settings → PIN lock): a 4-digit PIN asked on open and after the app was in the background
   (Turant / 1 / 5 / 15 min). Only a salted SHA-256 hash is stored, on the phone; the PIN is never in backups.
   A forgotten PIN cannot be recovered: clear the site data and restore a backup.

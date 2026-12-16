@@ -10,6 +10,9 @@ order shows Total → **Advance lo** → set Delivery date → **Slip banao & Wh
 later **Payment lo** / **Pickup ho gaya**.
 
 ## Features
+- **PIN lock** (Settings → PIN lock): a 4-digit PIN asked on open and after the app was in the background
+  (Turant / 1 / 5 / 15 min). Only a salted SHA-256 hash is stored, on the phone; the PIN is never in backups.
+  A forgotten PIN cannot be recovered: clear the site data and restore a backup.
 - Add a customer with **name + mobile**. Search by either one (instant).
 - Record naap for: Shirt, Pant, Kurta, Pajama, Coat/Suit, Safari, Nehru Jacket, Sherwani, Other.
   Usual fields (length, chest, waist, seat, shoulder, sleeve, collar, cuff, armhole, thigh, knee, mohri…),

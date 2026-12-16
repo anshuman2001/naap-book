@@ -77,6 +77,7 @@ const ICON = {
   camera:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
   slip:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>',
   bag:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/></svg>',
+  lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
   x:'<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
 };
 
@@ -294,6 +295,7 @@ function Home(done) {
   <header class="top">
     <div class="brand"><div class="logo"></div><div class="grow"><h1>${esc(settings.shop || 'Naap Book')}</h1>
       <p class="sub">${customers.length} customer${customers.length === 1 ? '' : 's'} · phone me saved</p></div></div>
+    ${hasPin() ? `<button class="icon-btn" id="lockbtn" aria-label="Lock">${ICON.lock}</button>` : ''}
     <a class="icon-btn" href="#/settings" aria-label="Settings">${ICON.gear}</a>
   </header>
   <div class="search-wrap"><div class="search">${ICON.search}
@@ -303,6 +305,7 @@ function Home(done) {
   <div id="otiles"></div>
   <div id="results" class="fade"></div>
   <a class="fab" href="#/new">${ICON.plus}<span>New customer</span></a>`;
+  const lb = $('#lockbtn'); if (lb) lb.addEventListener('click', lockNow);
   const inp = $('#q'), clr = $('#clr');
   inp.addEventListener('input', () => { state.q = inp.value; clr.hidden = !state.q; renderResults(); });
   clr.addEventListener('click', () => { state.q = ''; inp.value = ''; clr.hidden = true; renderResults(); inp.focus(); });
@@ -1067,6 +1070,18 @@ async function Settings(done) {
       <div class="lbl">Naap ki unit (naye naap ke liye)</div>
       <div class="chips wrap"><button class="chip${settings.unit !== 'cm' ? ' on' : ''}" data-u="in">Inch</button><button class="chip${settings.unit === 'cm' ? ' on' : ''}" data-u="cm">cm</button></div>
     </div>
+    <div class="sec">PIN lock</div>
+    <div class="card">
+      ${hasPin() ? `
+      <p style="margin:0 0 10px">🔒 PIN lock <b>ON</b> hai. App kholne par PIN maanga jayega.</p>
+      <div class="lbl">App band rahe to kitni der baad PIN maange</div>
+      <div class="chips wrap">${[[0, 'Turant'], [1, '1 min'], [5, '5 min'], [15, '15 min']].map(([v, t]) =>
+        `<button class="chip${(settings.lockAfter ?? 1) === v ? ' on' : ''}" data-la="${v}">${t}</button>`).join('')}</div>
+      <div class="btn-row" style="margin:14px 0 0"><button class="btn ghost" id="pinchg">PIN badlo</button><button class="btn ghost" id="pinoff">PIN hatao</button></div>
+      <p class="small muted" style="margin:12px 0 0">PIN bhool gaye to wapas nahi milega. Backup lete raho.</p>` : `
+      <p style="margin:0 0 12px">App par 4 number ka PIN lagao, taaki phone kisi aur ke haath me jaye to customer ka data aur hisaab na dikhe.</p>
+      <button class="btn primary full" id="pinon">🔒 PIN lagao</button>`}
+    </div>
     <div class="sec">Backup</div>
     <div class="card">
       <p style="margin:0 0 12px">Saara data <b>sirf isi phone</b> me hai. Hafte me ek baar backup file WhatsApp (khud ko) ya Google Drive par bhej dijiye. Phone badle to <b>Restore</b> se wapas aa jayega.</p>
@@ -1089,6 +1104,17 @@ async function Settings(done) {
     settings.unit = b.dataset.u; await saveSettings();
     $$('[data-u]').forEach(x => x.classList.toggle('on', x === b));
   }));
+  const onClick = (s, f) => { const el = $(s); if (el) el.addEventListener('click', f); };
+  onClick('#pinon', async () => { if (await pinSetupFlow()) { settings.lockAfter = settings.lockAfter ?? 1; await saveSettings(); toast('PIN lag gaya 🔒'); route(); } });
+  onClick('#pinchg', async () => { if (await confirmCurrentPin() && await pinSetupFlow()) { toast('PIN badal gaya ✓'); route(); } });
+  onClick('#pinoff', async () => {
+    if (!await confirmCurrentPin()) return;
+    delete settings.pin; await saveSettings(); toast('PIN hata diya'); route();
+  });
+  $$('[data-la]').forEach(b => b.addEventListener('click', async () => {
+    settings.lockAfter = +b.dataset.la; await saveSettings();
+    $$('[data-la]').forEach(x => x.classList.toggle('on', x === b));
+  }));
   $('#bk').addEventListener('click', () => doBackup(true));
   $('#dl').addEventListener('click', () => doBackup(false));
   $('#rs').addEventListener('click', () => $('#file').click());
@@ -1098,7 +1124,8 @@ async function backupFile() {
   await cleanupPhotos();   // expired photos never go into a backup
   const photos = [];
   for (const p of await dbAll('photos')) photos.push({id:p.id, measurementId:p.measurementId, customerId:p.customerId, createdAt:p.createdAt, data: await blobToDataURL(p.blob)});
-  const data = {app:'naapbook', version:3, exportedAt:new Date().toISOString(), settings,
+  const {pin, ...safeSettings} = settings;   // PIN never leaves the phone
+  const data = {app:'naapbook', version:3, exportedAt:new Date().toISOString(), settings: safeSettings,
     customers: customers.map(({nameLower, ...c}) => c), measurements: await dbAll('measurements'),
     orders: (await dbAll('orders')).filter(o => o.items.length), photos};
   return new File([JSON.stringify(data)], `naapbook-backup-${today()}.json`, {type:'application/json'});
@@ -1175,6 +1202,100 @@ async function doRestore(file) {
   route();
 }
 
+// ---------- PIN lock (sirf is phone par; PIN ka hash hi save hota hai) ----------
+async function hashPin(pin, salt) {
+  const txt = 'naapbook:' + salt + ':' + pin;
+  if (window.crypto && crypto.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt));
+    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  let h = 5381; for (const ch of txt) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return 'd' + h.toString(16);
+}
+const hasPin = () => !!(settings.pin && settings.pin.hash);
+async function pinOk(pin) { return hasPin() && await hashPin(pin, settings.pin.salt) === settings.pin.hash; }
+async function setPin(pin) {
+  const salt = uid(); settings.pin = {salt, hash: await hashPin(pin, salt)}; await saveSettings();
+}
+
+// Full-screen keypad. check(pin) -> true (close), or a string error (stay). cancel: show a Cancel button.
+function pinPad({title, sub = '', check, cancel = false, lock = false}) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'pinpad' + (lock ? ' lock' : '');
+    const keys = ['1','2','3','4','5','6','7','8','9', cancel ? 'x' : (lock ? '?' : ''), '0', 'del'];
+    d.innerHTML = `<div class="pin-in fade">
+      <div class="pin-logo">✂</div>
+      <h2>${esc(title)}</h2><p class="pin-sub">${esc(sub)}</p>
+      <div class="pin-dots">${'<i></i>'.repeat(4)}</div>
+      <div class="pin-err"></div>
+      <div class="pin-keys">${keys.map(k => k === '' ? '<span></span>'
+        : k === 'del' ? '<button data-k="del" aria-label="Mitao">⌫</button>'
+        : k === 'x' ? '<button data-k="x" class="txt">Cancel</button>'
+        : k === '?' ? '<button data-k="?" class="txt">Bhool gaye?</button>'
+        : `<button data-k="${k}">${k}</button>`).join('')}</div></div>`;
+    let val = '', busy = false, fails = 0, waitTill = 0;
+    const dots = d.querySelectorAll('.pin-dots i'), err = d.querySelector('.pin-err');
+    const paint = () => dots.forEach((x, i) => x.classList.toggle('on', i < val.length));
+    const close = v => { document.removeEventListener('keydown', onKey); d.remove(); res(v); };
+    const press = async k => {
+      if (busy) return;
+      if (k === 'x') return close(null);
+      if (k === '?') return forgotPin();
+      if (Date.now() < waitTill) { err.textContent = `${Math.ceil((waitTill - Date.now()) / 1000)} sec ruko`; return; }
+      if (k === 'del') { val = val.slice(0, -1); paint(); return; }
+      if (val.length >= 4) return;
+      val += k; paint(); err.textContent = '';
+      if (val.length < 4) return;
+      busy = true;
+      const r = await check(val);
+      if (r === true) return close(val);
+      fails++;
+      if (lock && fails >= 5) { waitTill = Date.now() + 30000; fails = 0; }
+      err.textContent = typeof r === 'string' ? r : 'Galat PIN';
+      d.querySelector('.pin-dots').classList.add('shake');
+      setTimeout(() => { d.querySelector('.pin-dots').classList.remove('shake'); val = ''; paint(); busy = false; }, 450);
+    };
+    d.addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (b) press(b.dataset.k); });
+    const onKey = e => { if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del'); };
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(d);
+  });
+}
+function forgotPin() {
+  const d = document.createElement('div'); d.className = 'dlg'; d.style.zIndex = 1000;
+  d.innerHTML = `<div class="dlg-box fade"><p><b>PIN bhool gaye?</b></p>
+    <p class="small" style="margin:0 0 10px">PIN ke bina app nahi khulega. PIN kisi server par nahi hai, isliye wapas nahi mil sakta.</p>
+    <p class="small" style="margin:0 0 14px">Rasta: phone ki Settings → Apps / Chrome → is app (site) ka data clear karo. Isse <b>saara data hat jayega</b>. Phir app kholkar <b>Settings → Restore</b> se apni backup file daalo. Backup ke baad ka data wapas nahi aayega.</p>
+    <div class="btn-row" style="margin:0"><button class="btn primary" data-a="1">Theek hai</button></div></div>`;
+  d.addEventListener('click', e => { if (e.target.closest('[data-a]') || e.target === d) d.remove(); });
+  document.body.appendChild(d);
+}
+let locked = false, hiddenAt = 0;
+async function lockNow() {
+  if (!hasPin() || locked) return;
+  locked = true;
+  document.querySelectorAll('.dlg, .viewer').forEach(x => x.remove());
+  await pinPad({title: 'Naap Book', sub: 'PIN daalo', check: pinOk, lock: true});
+  locked = false;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  const after = (settings.lockAfter ?? 1) * 60000;
+  if (hiddenAt && Date.now() - hiddenAt >= after) lockNow();
+  hiddenAt = 0;
+});
+async function pinSetupFlow() {
+  let first = null;
+  const p1 = await pinPad({title: 'Naya PIN', sub: '4 number chuno', cancel: true, check: async v => { first = v; return true; }});
+  if (!p1) return false;
+  const p2 = await pinPad({title: 'PIN dobara daalo', sub: 'Confirm karne ke liye', cancel: true,
+    check: async v => v === first ? true : 'PIN match nahi hua'});
+  if (!p2) return false;
+  await setPin(p2); return true;
+}
+async function confirmCurrentPin() {
+  return !!await pinPad({title: 'Purana PIN', sub: 'Pehle abhi wala PIN daalo', cancel: true, check: pinOk});
+}
+
 // ---------- Data upgrades ----------
 // v3 kept order details on a single naap (m.order). Move each into a real order with one kapda.
 async function migrate() {
@@ -1214,6 +1335,7 @@ function makeAppleIcon() {
     const s = await dbGet('meta', 'settings'); if (s) { const {k, ...rest} = s; settings = {...settings, ...rest}; }
     customers = (await dbAll('customers')).map(c => ({...c, nameLower:(c.name || '').toLowerCase()}));
     await migrate();
+    if (hasPin()) await lockNow();
     route();
     cleanupPhotos().catch(() => {});
   } catch (e) {

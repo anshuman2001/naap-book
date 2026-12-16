@@ -1,0 +1,15 @@
+{
+  "name": "Naap Book – Tailor Measurements",
+  "short_name": "Naap Book",
+  "description": "Customer naap aur history, phone me save. Offline chalta hai.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f2ec",
+  "theme_color": "#16233b",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

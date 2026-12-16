@@ -1,0 +1,49 @@
+# Naap Book – tailor measurement app
+
+A phone app (PWA) that replaces the tailor's measurement notebook.
+Works on Android and iPhone, works offline, and keeps **all data on the phone** (no cloud, no cost).
+
+## Features
+- Add a customer with **name + mobile**. Search by either one (instant).
+- Record naap for: Shirt, Pant, Kurta, Pajama, Coat/Suit, Safari, Nehru Jacket, Sherwani, Other.
+  Usual fields (length, chest, waist, seat, shoulder, sleeve, collar, cuff, armhole, thigh, knee, mohri…),
+  extra custom fields, fit/style options, notes and date.
+- Every naap is kept with its date: full history per customer, "latest" card per garment,
+  and the change from the previous naap (e.g. Chest 41 **+½**).
+- "Pichla naap bharo" and "Isse copy karke naya naap": quick repeat orders.
+- WhatsApp slip to the customer, or Share.
+- Backup file (share to WhatsApp/Drive) and Restore (merge; nothing is deleted).
+- Inch (shown as ¼ ½ ¾) or cm.
+
+## Files
+| File | What |
+|---|---|
+| `index.html` | page shell |
+| `app.js` | all logic (IndexedDB storage, screens) |
+| `app.css` | styles |
+| `sw.js` | offline cache (service worker) |
+| `manifest.webmanifest`, `icon*.svg` | install as app |
+
+No build step. Any static hosting with **https** works.
+
+## Deploy free on GitHub Pages (no Git needed)
+1. On github.com create a new repository, e.g. `naap-book` (Public; Pages on a private repo needs a paid plan). Data is NOT in the code, so public is safe.
+2. "uploading an existing file" → drag all files of this folder (not the folder itself) → Commit.
+3. Repo → Settings → Pages → Source: *Deploy from a branch*, Branch: `main` / root → Save.
+4. After ~1 minute the app is at `https://<username>.github.io/naap-book/`.
+
+(Other free options: Netlify Drop – drag the folder on app.netlify.com/drop; or Firebase Hosting.)
+
+## Install on the phone
+- **Android (Chrome):** open the link → menu ⋮ → *Install app* / *Add to Home screen*.
+- **iPhone (Safari):** open the link → Share → *Add to Home Screen*. Open it from the home-screen icon (data is kept safely there).
+- Open it once with internet; after that it works without internet.
+
+## Important: data safety
+Data is only on that phone. If the phone is lost or the app/site data is cleared, it is gone.
+Use **Settings → Backup bhejo** once a week (send the file to yourself on WhatsApp or Drive).
+On a new phone: install the app → Settings → Restore → pick the file.
+Each phone has its own data (two phones do not sync).
+
+## Updating the app
+Upload the changed files to the same repo. In `sw.js` bump `CACHE = 'naapbook-v2'` so phones pick up the new version on next open (with internet).

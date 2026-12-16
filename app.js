@@ -83,6 +83,8 @@ const ICON = {
   share:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v14"/></svg>',
   copy:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   chev:'<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m9 6 6 6-6 6"/></svg>',
+  camera:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
+  slip:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>',
   x:'<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
 };
 
@@ -90,9 +92,10 @@ const ICON = {
 let db;
 function openDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('naapbook', 1);
+    const r = indexedDB.open('naapbook', 2);
     r.onupgradeneeded = () => {
       const d = r.result;
+      if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', {keyPath:'id'}).createIndex('measurementId', 'measurementId');
       if (!d.objectStoreNames.contains('customers')) d.createObjectStore('customers', {keyPath:'id'}).createIndex('mobile', 'mobile');
       if (!d.objectStoreNames.contains('measurements')) d.createObjectStore('measurements', {keyPath:'id'}).createIndex('customerId', 'customerId');
       if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', {keyPath:'k'});
@@ -108,6 +111,37 @@ const dbGet = (s, k) => P(store(s).get(k));
 const dbPut = (s, v) => P(store(s, 'readwrite').put(v));
 const dbDel = (s, k) => P(store(s, 'readwrite').delete(k));
 const measFor = async cid => (await P(store('measurements').index('customerId').getAll(cid))).sort(sortMeas);
+
+// ---------- Cloth photos (kept 30 days, then deleted automatically) ----------
+const PHOTO_DAYS = 30, MAX_PHOTOS = 3;
+const photosFor = async mid => (await P(store('photos').index('measurementId').getAll(mid))).sort((a, b) => a.createdAt - b.createdAt);
+const photoDaysLeft = p => Math.max(0, PHOTO_DAYS - Math.floor((Date.now() - p.createdAt) / 864e5));
+async function cleanupPhotos() {
+  const cut = Date.now() - PHOTO_DAYS * 864e5;
+  for (const p of await dbAll('photos')) if (p.createdAt < cut) await dbDel('photos', p.id);
+}
+async function deletePhotosOf(mid) { for (const p of await photosFor(mid)) await dbDel('photos', p.id); }
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+async function compressImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImg(url);
+    const s = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.naturalWidth * s); cv.height = Math.round(img.naturalHeight * s);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    return await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.72));
+  } finally { URL.revokeObjectURL(url); }
+}
+const blobToDataURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+let urlCache = new Map();
+const photoURL = p => { if (!urlCache.has(p.id)) urlCache.set(p.id, URL.createObjectURL(p.blob)); return urlCache.get(p.id); };
+function showPhoto(src) {
+  const d = document.createElement('div'); d.className = 'dlg viewer';
+  d.innerHTML = `<img src="${esc(src)}" alt="Kapde ki photo">`;
+  d.addEventListener('click', () => d.remove());
+  document.body.appendChild(d);
+}
 
 let customers = [];          // kept in memory for instant search
 let settings = {shop:'', shopMobile:'', unit:'in', lastBackup:0};
@@ -325,7 +359,7 @@ async function CustomerView(id, done) {
   </div>`;
   $('#delc').addEventListener('click', async () => {
     if (!await ask(`${c.name} aur unke saare ${ms.length} naap delete karein? Ye wapas nahi aayega.`, 'Delete')) return;
-    for (const m of ms) await dbDel('measurements', m.id);
+    for (const m of ms) { await deletePhotosOf(m.id); await dbDel('measurements', m.id); }
     await dbDel('customers', c.id);
     customers = customers.filter(x => x.id !== c.id);
     toast('Deleted');
@@ -350,7 +384,11 @@ async function MeasureForm(cid, mid, q, done) {
     extras: ((m || from || {}).extras || []).map(x => ({...x})),
     notes: m ? (m.notes || '') : '',
     date: m ? m.date : today(),
+    order: m && m.order ? {...m.order, amount: m.order.amount != null ? String(m.order.amount) : ''} : {no:'', delivery:'', amount:''},
+    photos: m ? await photosFor(m.id) : [],   // {id, blob, createdAt, isNew?}
+    removed: [],
   };
+  if (!done()) return;
   const lastOf = g => ms.find(x => x.garment === g && (!m || x.id !== m.id));
   const strVals = {}; for (const k in draft.values) strVals[k] = String(draft.values[k]);
   draft.values = strVals;
@@ -368,6 +406,9 @@ async function MeasureForm(cid, mid, q, done) {
     document.querySelectorAll('.extra').forEach((row, i) => { if (draft.extras[i]) { draft.extras[i].label = row.querySelector('.l').value; draft.extras[i].value = row.querySelector('.v').value; } });
     const nt = $('#notes'); if (nt) draft.notes = nt.value;
     const dt = $('#date'); if (dt) draft.date = dt.value;
+    const on = $('#ono'); if (on) draft.order.no = on.value;
+    const od = $('#odel'); if (od) draft.order.delivery = od.value;
+    const oa = $('#oamt'); if (oa) draft.order.amount = oa.value;
   };
   const renderBody = () => {
     const g = G[draft.garment] || G.other;
@@ -394,6 +435,24 @@ async function MeasureForm(cid, mid, q, done) {
       <div class="lbl">${esc(grp)}</div><div class="chips wrap" style="margin-bottom:12px">${opts.map(o =>
         `<button class="chip sm${draft.options[grp] === o ? ' on' : ''}" data-og="${esc(grp)}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div>`).join('')}</div>` : ''}
     <div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+        <div class="lbl" style="margin:0">Kapde ki photo <span style="font-weight:500">(${PHOTO_DAYS} din baad apne aap hat jayegi)</span></div></div>
+      <div class="thumbs">${draft.photos.map((p, i) => `
+        <div class="thumb"><img src="${photoURL(p)}" alt="Kapde ki photo ${i + 1}" data-view="${i}">
+          <button class="x" data-rmp="${i}" aria-label="Photo hatao">${ICON.x}</button></div>`).join('')}
+        ${draft.photos.length < MAX_PHOTOS ? `<label class="thumb add">${ICON.camera}<span>Photo lo</span>
+          <input type="file" accept="image/*" id="pic" hidden></label>` : ''}
+      </div>
+    </div>
+    <div class="card">
+      <div class="lbl">Order / Bill</div>
+      <div class="mgrid two">
+        <div class="field" style="margin:0"><label for="ono">Order / Bill no.</label><input class="input" id="ono" autocomplete="off" value="${esc(draft.order.no)}" placeholder="e.g. 245"></div>
+        <div class="field" style="margin:0"><label for="oamt">Amount ₹ (optional)</label><input class="input" id="oamt" inputmode="numeric" value="${esc(draft.order.amount)}" placeholder="0"></div>
+      </div>
+      <div class="field" style="margin:12px 0 0"><label for="odel">Delivery date</label><input class="input" id="odel" type="date" value="${esc(draft.order.delivery)}" min="${today()}"></div>
+    </div>
+    <div class="card">
       <div class="field"><label for="notes">Notes / Style</label>
         <textarea class="input" id="notes" placeholder="e.g. Pet thoda bahar, loose fitting pasand, 2 pocket…">${esc(draft.notes)}</textarea></div>
       <div class="field" style="margin:0"><label for="date">Date</label>
@@ -411,6 +470,23 @@ async function MeasureForm(cid, mid, q, done) {
       draft.extras = (last.extras || []).map(x => ({...x}));
       renderBody(); toast('Pichla naap bhar diya — badlav kar lijiye');
     });
+    const pic = $('#pic');
+    if (pic) pic.addEventListener('change', async () => {
+      const f = pic.files[0]; if (!f) return;
+      syncInputs();
+      try {
+        const blob = await compressImage(f);
+        draft.photos.push({id: uid(), blob, createdAt: Date.now(), isNew: true});
+        renderBody();
+      } catch (e) { toast('Photo load nahi hui'); }
+    });
+    document.querySelectorAll('[data-rmp]').forEach(b => b.addEventListener('click', e => {
+      e.preventDefault(); syncInputs();
+      const [p] = draft.photos.splice(+b.dataset.rmp, 1);
+      if (p && !p.isNew) draft.removed.push(p.id);
+      renderBody();
+    }));
+    document.querySelectorAll('[data-view]').forEach(im => im.addEventListener('click', () => showPhoto(im.src)));
     $('#addx').addEventListener('click', () => { syncInputs(); draft.extras.push({label:'', value:''}); renderBody(); const ls = document.querySelectorAll('.extra .l'); ls[ls.length - 1].focus(); });
     document.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => { syncInputs(); draft.extras.splice(+b.dataset.rm, 1); renderBody(); }));
     document.querySelectorAll('[data-og]').forEach(b => b.addEventListener('click', () => {
@@ -436,14 +512,20 @@ async function MeasureForm(cid, mid, q, done) {
     if (bad) { toast(`${fieldLabel(bad)}: sahi number likhiye`); $(`[data-f="${bad}"]`).focus(); return; }
     const extras = draft.extras.map(x => ({label:x.label.trim(), value:x.value.trim()})).filter(x => x.label || x.value);
     const notes = draft.notes.trim();
-    if (!Object.keys(values).length && !extras.length && !notes) { toast('Kam se kam ek naap likhiye'); return; }
+    if (!Object.keys(values).length && !extras.length && !notes && !draft.photos.length) { toast('Kam se kam ek naap likhiye'); return; }
+    const amt = String(draft.order.amount || '').replace(/[^\d.]/g, '');
+    const order = {no: draft.order.no.trim(), delivery: draft.order.delivery || '', amount: amt ? Math.round(+amt) : null};
+    const hasOrder = order.no || order.delivery || order.amount != null;
     const now = Date.now();
     const rec = {
       id: m ? m.id : uid(), customerId: c.id, garment: draft.garment, unit,
       values, options: Object.fromEntries(Object.entries(draft.options).filter(([grp]) => g.o[grp])),
-      extras, notes, date: draft.date || today(), createdAt: m ? m.createdAt : now, updatedAt: now,
+      extras, notes, date: draft.date || today(), order: hasOrder ? order : null,
+      createdAt: m ? m.createdAt : now, updatedAt: now,
     };
     await dbPut('measurements', rec);
+    for (const pid of draft.removed) await dbDel('photos', pid);
+    for (const p of draft.photos) if (p.isNew) await dbPut('photos', {id: p.id, measurementId: rec.id, customerId: c.id, blob: p.blob, createdAt: p.createdAt});
     await touchCustomer(c.id);
     askPersist();
     toast('Naap saved ✓');
@@ -463,6 +545,12 @@ function slipText(c, m) {
   const opts = Object.entries(m.options || {});
   if (opts.length) lines.push('', opts.map(([k, v]) => `${k}: ${v}`).join(' | '));
   if (m.notes) lines.push('', 'Note: ' + m.notes);
+  if (m.order) {
+    lines.push('');
+    if (m.order.no) lines.push('Order no: *' + m.order.no + '*');
+    if (m.order.delivery) lines.push('Delivery: *' + fmtDate(m.order.delivery) + '*');
+    if (m.order.amount != null) lines.push('Amount: *₹' + m.order.amount.toLocaleString('en-IN') + '*');
+  }
   if (settings.shopMobile) lines.push('', 'Contact: ' + fmtMobile(settings.shopMobile));
   return lines.join('\n');
 }
@@ -473,6 +561,7 @@ async function MeasureView(id, done) {
   const c = byId(m.customerId);
   if (!c) return go('/', true);
   const ms = await measFor(c.id);
+  const photos = await photosFor(m.id);
   if (!done()) return;
   const g = G[m.garment] || G.other;
   const idx = ms.findIndex(x => x.id === m.id);
@@ -497,9 +586,17 @@ async function MeasureView(id, done) {
     </div>
     ${opts.length ? `<div class="card">${opts.map(([k, v]) => `<span class="tag">${esc(k)}: ${esc(v)}</span>`).join('')}</div>` : ''}
     ${m.notes ? `<div class="card"><div class="lbl">Notes</div><div class="notes">${esc(m.notes)}</div></div>` : ''}
+    ${m.order ? `<div class="card"><div class="lbl">Order / Bill</div><table class="mtable">
+      ${m.order.no ? `<tr><td>Order no.</td><td class="v">${esc(m.order.no)}</td></tr>` : ''}
+      ${m.order.delivery ? `<tr><td>Delivery</td><td class="v">${esc(fmtDate(m.order.delivery))}</td></tr>` : ''}
+      ${m.order.amount != null ? `<tr><td>Amount</td><td class="v">₹${esc(m.order.amount.toLocaleString('en-IN'))}</td></tr>` : ''}</table></div>` : ''}
+    ${photos.length ? `<div class="card"><div class="lbl">Kapde ki photo</div><div class="thumbs">${photos.map(p => `
+      <div class="thumb"><img src="${photoURL(p)}" alt="Kapde ki photo" data-view><span class="days">${photoDaysLeft(p)} din</span></div>`).join('')}</div>
+      <p class="small muted" style="margin:8px 0 0">Photo ${PHOTO_DAYS} din baad apne aap hat jaati hai.</p></div>` : ''}
+    <button class="btn gold block" id="slipimg">${ICON.slip} Slip banao (photo ke saath)</button>
     <div class="btn-row">
-      <a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/91${c.mobile}?text=${encodeURIComponent(slipText(c, m))}">${ICON.wa} WhatsApp slip</a>
-      <button class="btn ghost" id="share">${ICON.share} Share</button>
+      <a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/91${c.mobile}?text=${encodeURIComponent(slipText(c, m))}">${ICON.wa} Text slip</a>
+      <button class="btn ghost" id="share">${ICON.share} Share text</button>
     </div>
     <a class="btn primary block" href="#/c/${c.id}/add?from=${m.id}">${ICON.copy} Isse copy karke naya naap</a>
     <button class="btn ghost block" data-back="/c/${c.id}">Customer ki puri history</button>
@@ -510,13 +607,135 @@ async function MeasureView(id, done) {
     if (navigator.share) { try { await navigator.share({text}); } catch (e) {} }
     else { try { await navigator.clipboard.writeText(text); toast('Copied ✓'); } catch (e) { toast('Share nahi ho paya'); } }
   });
+  document.querySelectorAll('[data-view]').forEach(im => im.addEventListener('click', () => showPhoto(im.src)));
+  $('#slipimg').addEventListener('click', async () => {
+    const b = $('#slipimg'); b.disabled = true;
+    try { showSlip(await makeSlipImage(c, m, photos), c); }
+    catch (e) { toast('Slip nahi ban payi'); }
+    finally { b.disabled = false; }
+  });
   $('#del').addEventListener('click', async () => {
     if (!await ask('Ye naap delete karein? Ye wapas nahi aayega.', 'Delete')) return;
+    await deletePhotosOf(m.id);
     await dbDel('measurements', m.id);
     await touchCustomer(c.id);
     toast('Deleted');
     go('/c/' + c.id, true);
   });
+}
+
+// ---------- Slip as an image (naap + order + cloth photo) ----------
+function rrect(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
+function fitText(x, t, w) { t = String(t); if (x.measureText(t).width <= w) return t; while (t.length > 1 && x.measureText(t + '…').width > w) t = t.slice(0, -1); return t + '…'; }
+function wrapText(x, t, w) {
+  const out = [];
+  for (const para of String(t).split('\n')) {
+    let line = '';
+    for (const word of para.split(' ')) {
+      const test = line ? line + ' ' + word : word;
+      if (x.measureText(test).width > w && line) { out.push(line); line = word; } else line = test;
+    }
+    out.push(line);
+  }
+  return out;
+}
+async function makeSlipImage(c, m, photos) {
+  const W = 1080, PAD = 64, F = 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = 7000;
+  const x = cv.getContext('2d');
+  const g = G[m.garment] || G.other;
+  const u = m.unit === 'cm' ? ' cm' : '"';
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, cv.height);
+  // Header band
+  x.fillStyle = '#16233b'; x.fillRect(0, 0, W, 190);
+  x.fillStyle = '#d4a64f'; x.font = `700 56px ${F}`; x.fillText(fitText(x, settings.shop || 'Naap Slip', W - 2 * PAD), PAD, 96);
+  x.fillStyle = '#c9d2e3'; x.font = `500 30px ${F}`;
+  x.fillText(settings.shopMobile ? 'Mob: ' + fmtMobile(settings.shopMobile) : 'Naap / Order slip', PAD, 150);
+  // Customer + garment
+  let y = 270;
+  x.textAlign = 'right'; x.fillStyle = '#16233b'; x.font = `800 40px ${F}`; x.fillText(g.n, W - PAD, y);
+  x.fillStyle = '#6c6977'; x.font = `500 30px ${F}`; x.fillText(fmtDate(m.date), W - PAD, y + 48); x.textAlign = 'left';
+  x.fillStyle = '#18181f'; x.font = `700 50px ${F}`; x.fillText(fitText(x, c.name, W - 2 * PAD - 320), PAD, y);
+  x.fillStyle = '#6c6977'; x.font = `500 34px ${F}`; x.fillText(fmtMobile(c.mobile), PAD, y + 50);
+  y += 100;
+  // Order boxes
+  if (m.order) {
+    const items = [];
+    if (m.order.no) items.push(['Order no.', m.order.no]);
+    if (m.order.delivery) items.push(['Delivery', fmtDate(m.order.delivery)]);
+    if (m.order.amount != null) items.push(['Amount', '₹' + m.order.amount.toLocaleString('en-IN')]);
+    if (items.length) {
+      const bw = (W - 2 * PAD - (items.length - 1) * 20) / items.length;
+      items.forEach(([k, v], i) => {
+        const bx = PAD + i * (bw + 20);
+        x.fillStyle = '#f6ecd9'; rrect(x, bx, y, bw, 124, 22); x.fill();
+        x.fillStyle = '#8a6524'; x.font = `600 26px ${F}`; x.fillText(k, bx + 26, y + 46);
+        x.fillStyle = '#18181f'; x.font = `800 40px ${F}`; x.fillText(fitText(x, v, bw - 52), bx + 26, y + 98);
+      });
+      y += 160;
+    }
+  }
+  // Measurement rows
+  const rows = Object.entries(m.values || {}).map(([k, v]) => [fieldLabel(k), fmtVal(v, m.unit) + u])
+    .concat((m.extras || []).map(e => [e.label, e.value]));
+  if (rows.length) {
+    x.fillStyle = '#6c6977'; x.font = `700 26px ${F}`; x.fillText('NAAP (' + (m.unit === 'cm' ? 'cm' : 'inch') + ')', PAD, y + 10); y += 30;
+    x.strokeStyle = '#e7e2d8'; x.lineWidth = 2;
+    for (const [k, v] of rows) {
+      x.fillStyle = '#18181f'; x.font = `500 36px ${F}`; x.fillText(fitText(x, k, 600), PAD, y + 50);
+      x.textAlign = 'right'; x.font = `800 44px ${F}`; x.fillText(String(v), W - PAD, y + 52); x.textAlign = 'left';
+      y += 72; x.beginPath(); x.moveTo(PAD, y); x.lineTo(W - PAD, y); x.stroke();
+    }
+    y += 20;
+  }
+  // Options + notes
+  const opts = Object.entries(m.options || {}).map(([k, v]) => `${k}: ${v}`).join('   ·   ');
+  if (opts) { x.fillStyle = '#22355a'; x.font = `600 32px ${F}`; for (const l of wrapText(x, opts, W - 2 * PAD)) { y += 44; x.fillText(l, PAD, y); } y += 20; }
+  if (m.notes) {
+    x.font = `500 32px ${F}`;
+    const ls = wrapText(x, 'Note: ' + m.notes, W - 2 * PAD - 48);
+    x.fillStyle = '#f6ecd9'; rrect(x, PAD, y + 10, W - 2 * PAD, ls.length * 44 + 40, 20); x.fill();
+    x.fillStyle = '#18181f'; ls.forEach((l, i) => x.fillText(l, PAD + 24, y + 60 + i * 44));
+    y += ls.length * 44 + 70;
+  }
+  // Cloth photos
+  for (const p of photos) {
+    try {
+      const img = await loadImg(photoURL(p));
+      const w = W - 2 * PAD, h = Math.min(900, Math.round(img.naturalHeight * w / img.naturalWidth));
+      const sh = img.naturalWidth * h / w;
+      y += 24;
+      x.save(); rrect(x, PAD, y, w, h, 24); x.clip();
+      x.drawImage(img, 0, (img.naturalHeight - sh) / 2, img.naturalWidth, sh, PAD, y, w, h);
+      x.restore(); y += h;
+    } catch (e) {}
+  }
+  // Footer
+  y += 50; x.textAlign = 'center'; x.fillStyle = '#a19d92'; x.font = `500 24px ${F}`;
+  x.fillText('Is slip ko sambhal kar rakhein · Naap Book', W / 2, y); y += 40;
+  const out = document.createElement('canvas'); out.width = W; out.height = y;
+  out.getContext('2d').drawImage(cv, 0, 0);
+  const blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.88));
+  const safe = c.name.replace(/[^\w]+/g, '-').replace(/^-|-$/g, '') || 'customer';
+  return new File([blob], `slip-${safe}-${m.date}.jpg`, {type:'image/jpeg'});
+}
+function showSlip(file, c) {
+  const url = URL.createObjectURL(file);
+  const d = document.createElement('div'); d.className = 'dlg slipview';
+  d.innerHTML = `<div class="dlg-box fade"><div class="slipimg"><img src="${url}" alt="Slip"></div>
+    <div class="btn-row" style="margin:14px 0 0"><button class="btn wa" data-s="share">${ICON.wa} WhatsApp / Share</button></div>
+    <div class="btn-row" style="margin:10px 0 0"><button class="btn ghost" data-s="save">Save</button><button class="btn ghost" data-s="close">Band karo</button></div></div>`;
+  const close = () => { d.remove(); URL.revokeObjectURL(url); };
+  d.addEventListener('click', async e => {
+    if (e.target === d) return close();
+    const b = e.target.closest('[data-s]'); if (!b) return;
+    if (b.dataset.s === 'close') return close();
+    if (b.dataset.s === 'save') { downloadFile(file); toast('Slip save ho gayi'); return; }
+    if (navigator.canShare && navigator.canShare({files:[file]})) {
+      try { await navigator.share({files:[file]}); } catch (err) { if (err.name !== 'AbortError') toast('Share nahi ho paya'); }
+    } else { downloadFile(file); toast('Slip download hui — WhatsApp me photo ki tarah bhejein'); }
+  });
+  document.body.appendChild(d);
 }
 
 // ---------- Settings, backup, restore ----------
@@ -537,6 +756,7 @@ async function Settings() {
     <div class="sec">Backup</div>
     <div class="card">
       <p style="margin:0 0 12px">Saara data <b>sirf isi phone</b> me hai. Hafte me ek baar backup file WhatsApp (khud ko) ya Google Drive par bhej dijiye. Phone badle to <b>Restore</b> se wapas aa jayega.</p>
+      <p class="small muted" style="margin:0 0 8px">Kapde ki photo ${PHOTO_DAYS} din baad phone se apne aap hat jaati hai, aur uske baad naye backup me bhi nahi jaati. Naap aur history hamesha rehte hain.</p>
       <p class="small muted" style="margin:0 0 12px">Last backup: ${settings.lastBackup ? esc(new Date(settings.lastBackup).toLocaleString('en-IN')) : 'kabhi nahi'}
         ${persisted === true ? ' · Storage locked ✓' : ''}</p>
       <div class="btn-row" style="margin:0 0 10px"><button class="btn gold" id="bk">${ICON.share} Backup bhejo</button></div>
@@ -558,8 +778,11 @@ async function Settings() {
   $('#file').addEventListener('change', async e => { const f = e.target.files[0]; if (f) await doRestore(f); e.target.value = ''; });
 }
 async function backupFile() {
-  const data = {app:'naapbook', version:1, exportedAt:new Date().toISOString(), settings,
-    customers: customers.map(({nameLower, ...c}) => c), measurements: await dbAll('measurements')};
+  await cleanupPhotos();   // expired photos never go into a backup
+  const photos = [];
+  for (const p of await dbAll('photos')) photos.push({id:p.id, measurementId:p.measurementId, customerId:p.customerId, createdAt:p.createdAt, data: await blobToDataURL(p.blob)});
+  const data = {app:'naapbook', version:2, exportedAt:new Date().toISOString(), settings,
+    customers: customers.map(({nameLower, ...c}) => c), measurements: await dbAll('measurements'), photos};
   const name = `naapbook-backup-${today()}.json`;
   return new File([JSON.stringify(data)], name, {type:'application/json'});
 }
@@ -602,9 +825,23 @@ async function doRestore(file) {
     touched.add(cid);
   }
   for (const cid of touched) await touchCustomer(cid);
+  // Photos: only those still inside the 30-day window, and only for naap that exist here
+  const cut = Date.now() - PHOTO_DAYS * 864e5;
+  const haveMeas = new Set((await dbAll('measurements')).map(x => x.id));
+  const havePhoto = new Set((await dbAll('photos')).map(x => x.id));
+  let addP = 0;
+  for (const rp of (Array.isArray(data.photos) ? data.photos : [])) {
+    if (!rp || !rp.id || havePhoto.has(rp.id) || !haveMeas.has(rp.measurementId) || !(rp.createdAt > cut)) continue;
+    if (typeof rp.data !== 'string' || !rp.data.startsWith('data:image/')) continue;
+    try {
+      const blob = await (await fetch(rp.data)).blob();
+      await dbPut('photos', {id:rp.id, measurementId:rp.measurementId, customerId:remap[rp.customerId] || rp.customerId, createdAt:rp.createdAt, blob});
+      addP++;
+    } catch (e) {}
+  }
   if (!settings.shop && data.settings && data.settings.shop) { settings.shop = data.settings.shop; await saveSettings(); }
   askPersist();
-  toast(`Restore done: ${addC} naye customer, ${addM} naye naap`);
+  toast(`Restore done: ${addC} customer, ${addM} naap, ${addP} photo`);
   Settings();
 }
 
@@ -628,6 +865,7 @@ function makeAppleIcon() {
     const s = await dbGet('meta', 'settings'); if (s) { const {k, ...rest} = s; settings = {...settings, ...rest}; }
     customers = (await dbAll('customers')).map(c => ({...c, nameLower:(c.name || '').toLowerCase()}));
     route();
+    cleanupPhotos().catch(() => {});
   } catch (e) {
     app.innerHTML = `<div class="empty"><div class="big">⚠️</div><h3>Storage nahi khul paya</h3><p>${esc(e && e.message || e)}</p><p>Private/Incognito mode band karke kholiye.</p></div>`;
   }

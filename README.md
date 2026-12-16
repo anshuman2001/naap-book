@@ -11,7 +11,9 @@ Works on Android and iPhone, works offline, and keeps **all data on the phone** 
 - Every naap is kept with its date: full history per customer, "latest" card per garment,
   and the change from the previous naap (e.g. Chest 41 **+½**).
 - "Pichla naap bharo" and "Isse copy karke naya naap": quick repeat orders.
-- WhatsApp slip to the customer, or Share.
+- Cloth photo (up to 3 per naap) so the fabric can be recognised. Photos are **deleted automatically after 30 days** (naap and history stay forever).
+- Order / bill no., delivery date and amount on each naap.
+- **Slip as an image** (shop name, customer, naap, order details, cloth photo) → Share to WhatsApp, or Save. A plain text WhatsApp slip is also there.
 - Backup file (share to WhatsApp/Drive) and Restore (merge; nothing is deleted).
 - Inch (shown as ¼ ½ ¾) or cm.
 

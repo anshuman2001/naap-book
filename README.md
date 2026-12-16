@@ -3,6 +3,12 @@
 A phone app (PWA) that replaces the tailor's measurement notebook.
 Works on Android and iPhone, works offline, and keeps **all data on the phone** (no cloud, no cost).
 
+## Daily flow
+Customer aaya → search / New customer → **Naya order** → add each kapda (Shirt, Pant…):
+naap (last naap fills itself), **Tag / Article no.**, **Rang / Pattern**, photo, **Qty × Rate** →
+order shows Total → **Advance lo** → set Delivery date → **Slip banao & WhatsApp karo** (one image with every kapda, its photo and the totals) →
+later **Payment lo** / **Pickup ho gaya**.
+
 ## Features
 - Add a customer with **name + mobile**. Search by either one (instant).
 - Record naap for: Shirt, Pant, Kurta, Pajama, Coat/Suit, Safari, Nehru Jacket, Sherwani, Other.
